@@ -344,8 +344,8 @@ static void macros(CXTranslationUnit tu)
 	cexpr_init(&c, mt, ty, nullptr, 0);
 	{
 		static char *const E[] = { (char *)"sizeof", (char *)"(", (char *)"u16", (char *)")",
-			                   (char *)"+",      (char *)"F", (char *)"(",   (char *)"OBJ",
-			                   (char *)",",      (char *)"1", (char *)")" };
+		                           (char *)"+",      (char *)"F", (char *)"(",   (char *)"OBJ",
+		                           (char *)",",      (char *)"1", (char *)")" };
 		if (setjmp(c.jb)) {
 			ok(false, "sizeof(u16) + F(OBJ, 1) se evalúa: %s", c.err);
 		} else {

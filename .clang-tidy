@@ -1,5 +1,5 @@
-# Lint de src/extract (C23), con el clang-tidy del CI (Debian trixie, clang-tidy 19). Meson lo corre
-# solo (ninja clang-tidy) porque existe este archivo; .clang-tidy-include lo limita a src/extract/.
+# Lint de src/extract (C23), con el clang-tidy del CI (LLVM 23, de apt.llvm.org). Meson lo corre solo
+# (ninja clang-tidy) porque existe este archivo; .clang-tidy-include lo limita a src/extract/.
 #
 # Lo que se apaga, y por qué:
 # - clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: pide las funciones _s del Anexo K
@@ -16,6 +16,21 @@
 #
 # cert-err33-c queda: lo que devuelve fprintf, snprintf, fclose… se mira, o se descarta con (void) a la
 # vista cuando perderlo no importa (un mensaje truncado, stderr, un archivo abierto para leer).
+#
+# Avisos que quedan activos pero no frenan (fuera de WarningsAsErrors): cuatro chequeos que llegaron con clang-tidy 23.
+# Se dejan a la vista porque pueden ser pistas de comportamiento indefinido (William, 2026-12-02: "dejelos warnings no
+# los quite. pueden ser pistas si en algun momento tenemos undefined behavior"). Analizados uno por uno el 2026-12-02,
+# en 17 lugares:
+# - bugprone-signed-bitwise: 15 son correctos (flags `1u << n`, `bool |= x != 0`, un `1 << 20`, el `>>` con signo
+#   de cexpr.c:81, que emula C en x86_64 con el rango ya validado). Uno es un posible error real: cval_norm
+#   (cexpr.c:21-23) no impide size <= 0, y con size == 0 desplaza -1 bits.
+# - bugprone-unchecked-string-to-number-conversion: syscall.c:24, `%u` de sscanf no detecta un número que no entra
+#   en unsigned (riesgo bajo: la tabla la genera kbuild).
+# - bugprone-assignment-in-selection-statement: cexpr.c:662, asignación intencional en el while.
+# - clang-analyzer-security.ArrayBound: tests/ctest.h:20, tk() escribe un token por lugar en un arreglo de
+#   strlen(src) + 1 lugares; nunca hay más tokens que caracteres, así que el acceso fuera de límites no puede pasar
+#   (el analizador no relaciona las vueltas de strtok con strlen). Lo real, menor y sólo en las pruebas: calloc y
+#   strdup no se revisan contra NULL.
 Checks: >
   -*,
   clang-analyzer-*,
@@ -26,5 +41,10 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -bugprone-multi-level-implicit-pointer-conversion,
   cert-err33-c
-WarningsAsErrors: '*'
+WarningsAsErrors: >
+  *,
+  -bugprone-signed-bitwise,
+  -bugprone-unchecked-string-to-number-conversion,
+  -bugprone-assignment-in-selection-statement,
+  -clang-analyzer-security.ArrayBound
 HeaderFilterRegex: 'src/extract/'
