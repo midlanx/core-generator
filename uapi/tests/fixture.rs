@@ -92,6 +92,20 @@ fn escribe_src_gen() {
 }
 
 #[test]
+fn meta_dice_de_que_ir_salio() {
+    let dir = generar_ok("meta");
+    // El sha256 del archivo del IR, como lo da sha256sum (el de la línea del IR en el SHA256SUMS de la Release).
+    let out = Command::new("sha256sum").arg(dir.join("ir.json")).output().unwrap();
+    assert!(out.status.success(), "sha256sum falló");
+    let sha = String::from_utf8(out.stdout).unwrap()[..64].to_string();
+    let meta = leer(&dir, "src/gen/meta.rs");
+    assert!(
+        meta.contains(&format!("pub const IR_SHA256: &str = \"{sha}\";")),
+        "meta.rs sin IR_SHA256 = {sha}: {meta}"
+    );
+}
+
+#[test]
 fn disponible_sale_del_ir() {
     let dir = generar_ok("disponible");
     let disp = leer(&dir, "src/gen/disponible.rs");

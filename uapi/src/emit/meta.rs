@@ -1,5 +1,6 @@
-//! meta.rs: lo que sale del IR y va en la raíz del crate (lib.rs lo reexporta): la revisión del kernel, el SHA-256 de
-//! cada manifiesto y los números de syscall que usa el código escrito a mano (fd.rs).
+//! meta.rs: lo que sale del IR y va en la raíz del crate (lib.rs lo reexporta): el SHA-256 del IR del que salió, la
+//! revisión del kernel, el SHA-256 de cada manifiesto y los números de syscall que usa el código escrito a mano
+//! (fd.rs).
 
 use crate::die;
 use crate::ir::Ir;
@@ -8,7 +9,8 @@ use crate::tokens::{cfg, doc, doc_mod, generated, lit};
 use quote::{format_ident, quote};
 use std::path::Path;
 
-pub fn emit(ir: &Ir) -> String {
+/// `ir_sha256`: el SHA-256 del archivo del IR (`UAPI.merged.json`), en hexadecimal.
+pub fn emit(ir: &Ir, ir_sha256: &str) -> String {
     // OwnedFd cierra con `close`: tiene que estar en la base, sin feature.
     let close_nr = ir
         .syscalls
@@ -41,6 +43,10 @@ pub fn emit(ir: &Ir) -> String {
     });
     let h0 = generated();
     let h1 = doc_mod(format!("Del kernel {rev} ({}).", ir.kernel.arch));
+    let di = doc(
+        "SHA-256 del IR (`UAPI.merged.json` de core-generator) del que salió este crate: el mismo que su línea en el \
+         `SHA256SUMS` de la Release.",
+    );
     let dr = doc("Revisión del kernel de la que salen estos tipos y constantes.");
     let dm = doc("SHA-256 del manifiesto que acotó la extracción; `None` si se extrajo sin manifiesto.");
     let dn = doc("Números de syscall que usa el código escrito a mano (fd.rs).");
@@ -50,6 +56,8 @@ pub fn emit(ir: &Ir) -> String {
             #h0
             #h1
 
+            #di
+            pub const IR_SHA256: &str = #ir_sha256;
             #dr
             pub const KERNEL_REV: &str = #rev;
             #dm

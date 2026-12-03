@@ -11,6 +11,7 @@ mod features;
 mod ident;
 mod ir;
 mod render;
+mod sha256;
 mod tokens;
 
 use std::path::PathBuf;
@@ -31,6 +32,8 @@ fn main() -> ExitCode {
     let crate_dir = PathBuf::from(&args[2]);
     let declared = features::declared(&crate_dir);
     let ir = ir::load(&args[1]).unwrap_or_else(|e| die(e));
+    // El crate dice de qué IR salió (meta::IR_SHA256): el sha256 de los bytes del archivo, el mismo que `sha256sum`.
+    let ir_sha256 = sha256::hex(&std::fs::read(&args[1]).unwrap_or_else(|e| die(format!("{}: {e}", args[1]))));
 
     features::check_declared(&ir, &declared, &crate_dir.join("Cargo.toml"));
     features::check_gates(&ir);
@@ -41,7 +44,7 @@ fn main() -> ExitCode {
     let disponible = emit::disponible::emit(&ir);
     let consts = emit::consts::emit(&ir);
     let ioctl = emit::ioctls::emit(&ir);
-    let meta = emit::meta::emit(&ir);
+    let meta = emit::meta::emit(&ir, &ir_sha256);
     let coverage = coverage::json(&ir, &types, &syscalls, &disponible);
 
     render::write_gen(
