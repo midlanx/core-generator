@@ -2,7 +2,7 @@
 # submódulos de una dependencia git, y quien sólo usa midland-uapi no tiene que bajar el kernel (PoC de
 # estructura §1.2). Lo baja `just kernel`, con --checkout.
 [submodule "linux"]
-	path = linux
+	path = ir/linux
 	url = https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git
 	shallow = true
 	ignore = dirty
