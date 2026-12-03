@@ -180,8 +180,9 @@ jobs:
             echo "ir=false" >> "$GITHUB_OUTPUT"; echo "::notice::el cambio no toca lo que cambia el IR: smoke-extraer no corre"
           fi
 
-  # Smoke de la extracción: la cadena completa (kbuild, src/extract, src/merge) y meson test con el kernel fijado en
-  # sparse checkout (.github/actions/kernel-sparse). No publica: el IR queda como artifact del run.
+  # Smoke de la extracción: la cadena de punta a punta (kbuild, src/extract, src/merge) con lo mínimo, el manifiesto
+  # del smoke (cuatro syscalls) y la feature wayland (-Dsmoke=true), y el kernel en sparse sólo para esos manifiestos.
+  # La extracción completa, con todos los manifiestos, es la del CD. No publica: el IR queda como artifact del run.
   smoke-extraer:
     needs: cambios
     if: needs.cambios.outputs.ir == 'true'
@@ -191,11 +192,13 @@ jobs:
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/kernel-sparse
+        with:
+          manifiestos: manifest/smoke.manifest manifest/features/wayland.manifest
       # kbuild pide make, flex, bison, bc, libelf y openssl; headers_install, rsync; LLVM=1, lld.
       - uses: ./.github/actions/llvm19
         with:
           extra: lld-19 make flex bison bc libelf-dev libssl-dev python3 rsync
-      - run: meson setup build -Dextraer=enabled
+      - run: meson setup build -Dextraer=enabled -Dsmoke=true
       - run: meson compile -C build
       - run: meson test -C build --print-errorlogs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

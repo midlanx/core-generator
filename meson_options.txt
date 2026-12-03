@@ -1,3 +1,6 @@
 # auto: si está el kernel fijado (linux/), lo extrae y emite el IR; si no, sólo compila el frontend, tools/ y sus
 # pruebas (lo que hace el CI). enabled: el kernel es obligatorio. disabled: nunca lo toca.
 option('extraer', type: 'feature', value: 'auto', description: 'extraer del kernel fijado y emitir el IR')
+# El smoke del CI: extrae sólo manifest/smoke.manifest (cuatro syscalls) como base, con la feature wayland, para probar
+# la cadena de punta a punta en poco tiempo. El IR que se publica nunca sale con esto.
+option('smoke', type: 'boolean', value: false, description: 'extraer sólo el manifiesto del smoke (CI)')

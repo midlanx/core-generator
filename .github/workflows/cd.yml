@@ -55,7 +55,8 @@ jobs:
             echo "::notice::v$v: se extrae sin publicar (ya tiene tag, o no es un push a main)."
           fi
 
-  # El kernel fijado (el submódulo linux, shallow) y la cadena completa de Meson: kbuild configura el kernel y compila
+  # El kernel fijado en sparse checkout, sólo lo que usan los manifiestos (.github/actions/kernel-sparse; el IR sale
+  # idéntico byte a byte al del kernel completo), y la cadena completa de Meson: kbuild configura el kernel y compila
   # los .c que nombran los manifiestos, src/extract emite un IR por manifiesto y src/merge los junta.
   extraer:
     needs: preparar
@@ -65,11 +66,9 @@ jobs:
     steps:
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: el kernel fijado
-        run: |
-          git config --global --add safe.directory '*'
-          git submodule update --init --checkout --depth 1 linux
-          git -C linux log -1 --format='linux: %H %s'
+      - uses: ./.github/actions/kernel-sparse
+        with:
+          manifiestos: manifest/base.manifest manifest/features/*.manifest
       # kbuild pide make, flex, bison, bc, libelf y openssl; headers_install, rsync; LLVM=1, lld.
       - uses: ./.github/actions/llvm19
         with:

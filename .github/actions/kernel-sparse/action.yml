@@ -1,20 +1,27 @@
-# El kernel fijado (el commit del submódulo linux) en sparse checkout: sólo lo que usa la extracción, según
-# kernel/sparse-checkout.sh (~15.400 archivos de ~94.900). Lo baja con --depth 1 y --filter=blob:none del espejo de
-# GitHub (torvalds/linux), el mismo commit: git.kernel.org no soporta --filter. El CD no usa esto: publica con el
-# kernel completo.
+# El kernel fijado (el commit del submódulo linux) en sparse checkout: sólo lo que usa la extracción de los manifiestos
+# que se piden, según kernel/sparse-checkout.sh (con todos, ~15.400 archivos de ~94.900). Lo baja con --depth 1 y
+# --filter=blob:none del espejo de GitHub (torvalds/linux), el mismo commit: git.kernel.org no soporta --filter. Medido
+# el 2026-12-02: con todos los manifiestos, el IR sale idéntico byte a byte al del kernel completo.
 name: kernel-sparse
 description: El kernel fijado, sólo lo que usa la extracción
+inputs:
+  manifiestos:
+    description: los manifiestos que se van a extraer (rutas separadas por espacios)
+    required: true
 runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        MANIFIESTOS: ${{ inputs.manifiestos }}
       run: |
         git config --global --add safe.directory '*'
         sha=$(git ls-tree HEAD linux | awk '{print $3}')
         [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no encuentro el commit fijado del submódulo linux"; exit 1; }
         rm -rf linux && git init -q linux
         git -C linux remote add origin https://github.com/torvalds/linux.git
-        kernel/sparse-checkout.sh . | git -C linux sparse-checkout set --no-cone --stdin
+        # shellcheck disable=SC2086 # MANIFIESTOS es una lista de rutas
+        kernel/sparse-checkout.sh $MANIFIESTOS | git -C linux sparse-checkout set --no-cone --stdin
         git -C linux fetch -q --depth 1 --filter=blob:none origin "$sha"
         git -C linux checkout -q FETCH_HEAD
         echo "linux: $(git -C linux rev-parse HEAD), $(git -C linux ls-files -t | grep -c '^H') archivos (sparse)"
