@@ -1,4 +1,5 @@
-# cargo-deny 0.22.2, cacheado (compilarlo tarda; con la caché es un archivo). Como en core-generator.
+# cargo-deny 0.22.2, cacheado (compilarlo tarda; con la caché es un archivo). Lo usan el job cargo-deny-sin-libc del CI
+# (el workspace) y .github/actions/crate (el crate generado y uapi/tests/).
 name: cargo-deny
 description: cargo-deny 0.22.2 en /usr/local/cargo/bin, cacheado
 runs:

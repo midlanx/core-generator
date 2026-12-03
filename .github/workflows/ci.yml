@@ -1,12 +1,20 @@
-# CI de core-generator: en cada PR, que el código esté sano. Corre sólo en el PR: el ruleset de main exige la rama al día
-# con main, así que lo que el PR prueba es exactamente lo que queda en main; el merge no lo repite (dispara sólo el CD,
-# y sólo si cambió VERSION).
-# Son los jobs que tenía el .gitlab-ci.yml, pasados a GitHub Actions. El secret scanning lo hace GitHub (push
-# protection), sin job.
+# CI de core-generator: en cada PR, que los dos generadores estén sanos, en etapas: la del IR (ir/: el kernel y los
+# manifiestos → UAPI.merged.json) y la de la UAPI (uapi/: el IR → el crate midland-uapi). El IR pasa de una a otra como
+# artifact del run. Corre sólo en el PR: el ruleset de main exige la rama al día con main, así que lo que el PR prueba
+# es exactamente lo que queda en main; el merge no lo repite (en main corren sólo ir.yml, que deja el IR de main en la
+# caché, y el CD, si cambió VERSION o cd.yml). El secret scanning lo hace GitHub (push protection), sin job.
 #
-# Todos corren en la imagen de Rust 1.98.1 (rust-toolchain.toml) sobre Debian trixie, con LLVM 23 de apt.llvm.org
-# (.github/actions/llvm): la misma versión mayor que en la máquina de William, así que clang-format, clang-tidy y el IR
-# dan lo mismo en local y en el CI.
+# Qué corre lo decide el job `cambios` con git diff contra la base del PR (sin actions de terceros: la org permite sólo
+# las de GitHub y las verificadas):
+#   - si cambia lo que afecta al IR (ir/, el workspace de Cargo, el toolchain, entradas.sh, las actions del IR): la
+#     etapa del IR (lint y pruebas de C y de Rust) e ir-extraer, y después la etapa de la UAPI con ese IR;
+#   - si cambia sólo uapi/: sólo la etapa de la UAPI; ir-extraer corre igual, pero las entradas del IR son las de main
+#     y el IR sale de la caché de main o de una Release (por su hash), sin extraer;
+#   - si no cambia ninguna (docs, CLAUDE.md): sólo `version`.
+#
+# Todos corren en la imagen de Rust 1.98.1 (rust-toolchain.toml) sobre Debian trixie; los de C, con LLVM 23 de
+# apt.llvm.org (.github/actions/llvm): la misma versión mayor que en la máquina de William, así que clang-format,
+# clang-tidy y el IR dan lo mismo en local y en el CI.
 name: ci
 
 on:
@@ -28,9 +36,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # El Rust del generador (src/merge y src/since): formato, lints y sus pruebas. El nombre del job es de cuando sólo
-  # estaba src/merge. La prueba de punta a punta de src/since arma un repo de git local (file://, sin red): pide git.
-  merge-fmt-clippy-test:
+  # ¿Qué etapas toca el cambio? Los .md no cuentan.
+  cambios:
+    runs-on: ubuntu-24.04
+    outputs:
+      ir: ${{ steps.d.outputs.ir }}
+      uapi: ${{ steps.d.outputs.uapi }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: d
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          comun='Cargo\.(toml|lock)$|rust-toolchain\.toml$|rustfmt\.toml$|deny\.toml$|entradas\.sh$|\.github/workflows/ci\.yml$'
+          ir_re="^(ir/|\.github/workflows/ir\.yml$|\.github/actions/(llvm|kernel-sparse)/|\.github/scripts/ir-de-release\.sh$|$comun)"
+          uapi_re="^(uapi/|VERSION$|\.github/actions/(crate|cargo-deny)/|$comun)"
+          git diff --name-only "$BASE" HEAD | grep -v '\.md$' > cambios.txt || true
+          echo "cambios (sin .md):"; cat cambios.txt
+          if grep -qE "$ir_re" cambios.txt; then echo "ir=true" >> "$GITHUB_OUTPUT"; else echo "ir=false" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE "$uapi_re" cambios.txt; then echo "uapi=true" >> "$GITHUB_OUTPUT"; else echo "uapi=false" >> "$GITHUB_OUTPUT"; fi
+          cat "$GITHUB_OUTPUT"
+
+  # ── La etapa del IR ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  # El Rust del IR (ir/src/merge e ir/src/since): formato, lints y sus pruebas. La prueba de punta a punta de src/since
+  # arma un repo de git local (file://, sin red): pide git.
+  ir-rust:
+    needs: cambios
+    if: needs.cambios.outputs.ir == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
@@ -41,35 +76,41 @@ jobs:
           path: |
             /usr/local/cargo/registry
             /usr/local/cargo/git
-          key: cargo-${{ hashFiles('Cargo.lock') }}
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}
       - run: rustup component add rustfmt clippy
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: cargo fmt --check -p midland-ir-merge -p midland-ir-since
+      - run: cargo clippy -p midland-ir-merge -p midland-ir-since --all-targets --locked -- -D warnings
+      - run: cargo test -p midland-ir-merge -p midland-ir-since --locked
 
-  # src/extract (C23 con libclang), sin el kernel (meson -Dextraer=disabled). Los targets clang-format-check y
-  # clang-tidy los arma Meson solo, porque existen .clang-format y .clang-tidy.
-  extract-formato:
+  # ir/src/extract (C23 con libclang), sin el kernel (meson -Dextraer=disabled). Los targets clang-format-check y
+  # clang-tidy los arma Meson solo, porque existen ir/.clang-format e ir/.clang-tidy.
+  ir-formato:
+    needs: cambios
+    if: needs.cambios.outputs.ir == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/llvm
-      - run: meson setup build -Dextraer=disabled
-      - run: ninja -C build clang-format-check
+      - run: meson setup ir/build ir -Dextraer=disabled
+      - run: ninja -C ir/build clang-format-check
 
-  extract-lint:
+  ir-lint:
+    needs: cambios
+    if: needs.cambios.outputs.ir == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/llvm
-      - run: meson setup build -Dextraer=disabled
-      - run: ninja -C build clang-tidy
+      - run: meson setup ir/build ir -Dextraer=disabled
+      - run: ninja -C ir/build clang-tidy
 
   # Cada unidad pura aislada, sin libclang, con ASan y UBSan (las opciones del proyecto); y los adaptadores de libclang
   # sobre C escrito en la prueba (en memoria), más el smoke del binario.
-  extract-pruebas:
+  ir-pruebas:
+    needs: cambios
+    if: needs.cambios.outputs.ir == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     strategy:
@@ -79,30 +120,33 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/llvm
-      - run: meson setup build -Dextraer=disabled
-      - run: meson test -C build --suite ${{ matrix.suite }} --print-errorlogs
+      - run: meson setup ir/build ir -Dextraer=disabled
+      - run: meson test -C ir/build --suite ${{ matrix.suite }} --print-errorlogs
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-${{ matrix.suite }}
-          path: build/meson-logs/testlog.junit.xml
+          path: ir/build/meson-logs/testlog.junit.xml
           if-no-files-found: ignore
 
   # Cobertura de las dos suites, con la de clang (-fprofile-instr-generate -fcoverage-mapping) y llvm-cov. El reporte
   # va al resumen del job y el lcov queda como artifact.
-  extract-cobertura:
+  ir-cobertura:
+    needs: cambios
+    if: needs.cambios.outputs.ir == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/llvm
       - run: >-
-          meson setup build-cov -Dextraer=disabled -Db_sanitize=none
+          meson setup ir/build-cov ir -Dextraer=disabled -Db_sanitize=none
           -Dc_args='-fprofile-instr-generate -fcoverage-mapping' -Dc_link_args=-fprofile-instr-generate
       - run: >-
-          LLVM_PROFILE_FILE=$PWD/build-cov/prof/%p-%m.profraw
-          meson test -C build-cov --suite extract-unit --suite extract-integracion --print-errorlogs
+          LLVM_PROFILE_FILE=$PWD/ir/build-cov/prof/%p-%m.profraw
+          meson test -C ir/build-cov --suite extract-unit --suite extract-integracion --print-errorlogs
       - name: llvm-cov
+        working-directory: ir
         run: |
           llvm-profdata merge -sparse build-cov/prof/*.profraw -o build-cov/cov.profdata
           objs=()
@@ -111,14 +155,27 @@ jobs:
           done
           llvm-cov report --show-region-summary=false --show-branch-summary=false -instr-profile build-cov/cov.profdata "${objs[@]}" -ignore-filename-regex='src/extract/tests/' | tee build-cov/report.txt
           llvm-cov export -format=lcov -instr-profile build-cov/cov.profdata "${objs[@]}" -ignore-filename-regex='src/extract/tests/' > build-cov/lcov.info
-          { echo '### Cobertura de src/extract'; echo '```'; cat build-cov/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '### Cobertura de ir/src/extract'; echo '```'; cat build-cov/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cobertura
-          path: build-cov/lcov.info
+          path: ir/build-cov/lcov.info
 
-  # La regla dura de Rust: ninguna libc, ni transitiva (deny.toml).
-  cargo-deny-sin-libc:
+  # El IR de este commit (.github/workflows/ir.yml): de la caché o de una Release si sus entradas ya se procesaron, y
+  # si no, la extracción completa (todos los manifiestos, con `desde`): la misma del CD. Queda como artifact `ir` para
+  # uapi-crate. Corre si cambia el IR o la UAPI: la etapa de la UAPI necesita el IR.
+  ir-extraer:
+    needs: cambios
+    if: needs.cambios.outputs.ir == 'true' || needs.cambios.outputs.uapi == 'true'
+    uses: ./.github/workflows/ir.yml
+
+  # ── La etapa de la UAPI ──────────────────────────────────────────────────────────────────────────────────────────
+
+  # El generador de la UAPI (uapi/, midland-uapi-rust): formato, lints y su cargo test (rellena una copia del crate desde
+  # uapi/tests/fixture-v1.json y la compila; no necesita el IR real).
+  uapi-generador:
+    needs: cambios
+    if: needs.cambios.outputs.uapi == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
@@ -128,20 +185,61 @@ jobs:
           path: |
             /usr/local/cargo/registry
             /usr/local/cargo/git
-          key: cargo-${{ hashFiles('Cargo.lock') }}
-      - id: deny-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check -p midland-uapi-rust
+      - run: cargo clippy -p midland-uapi-rust --all-targets --locked -- -D warnings
+      - run: cargo test -p midland-uapi-rust --locked
+
+  # La regla dura de Rust: ninguna libc, ni transitiva (deny.toml), en el workspace (los dos generadores). La del crate
+  # y la de uapi/tests/ van en uapi-crate, que es donde existe el crate generado.
+  cargo-deny-sin-libc:
+    needs: cambios
+    if: needs.cambios.outputs.ir == 'true' || needs.cambios.outputs.uapi == 'true'
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: /usr/local/cargo/bin/cargo-deny
-          key: cargo-deny-0.22.2
-      - if: steps.deny-cache.outputs.cache-hit != 'true'
-        run: cargo install --locked cargo-deny@0.22.2
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}
+      - uses: ./.github/actions/cargo-deny
       - run: cargo deny --manifest-path Cargo.toml check bans
+
+  # El crate desde el IR de ir-extraer (.github/actions/crate): genera src/gen/, clippy del crate (sin features, cada
+  # una, todas), tests/hello, tests/hello con compile_fail_demo (tiene que fallar con E0382), tests/disponible, cargo
+  # deny del crate y de tests/, la versión de VERSION y cargo publish --dry-run. Instala git para que el checkout sea un
+  # clon (cargo package mira el estado de git), curl y jq, y lld: el target propio enlaza con ld.lld, que la imagen no
+  # trae (el de Debian trixie, LLD 19).
+  uapi-crate:
+    needs: [cambios, ir-extraer]
+    if: needs.cambios.outputs.ir == 'true' || needs.cambios.outputs.uapi == 'true'
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    steps:
+      - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl jq ca-certificates lld >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: git config --global --add safe.directory "$PWD"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ir
+          path: ir-out
+      - uses: ./.github/actions/crate
+        with:
+          ir: ir-out/UAPI.merged.json
 
   # En el PR, sólo un aviso: no todo PR sube la versión. VERSION es X.Y.Z, o X.Y.Z-rc.N para un release candidate;
   # el aviso dice si su tag ya existe.
   version:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     continue-on-error: true
@@ -157,58 +255,7 @@ jobs:
           ultimo=$(git tag -l 'v[0-9]*' | sort -V | tail -1 || true)
           echo "último tag: ${ultimo:-ninguno}"
           if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
-            echo "::error::v$v ya existe: para publicar, subí VERSION en este PR."; exit 1
+            echo "::error::v$v ya existe: para publicar una versión nueva (el IR y el crate), subí VERSION en este PR."; exit 1
           else
             echo "::notice::VERSION es v$v, sin tag todavía."
           fi
-
-  # ¿El cambio toca lo que cambia el IR? (los manifiestos, el generador, kbuild, el kernel fijado, el build.) Si no,
-  # smoke-extraer no corre: un PR de docs o de CI no baja el kernel.
-  cambios:
-    runs-on: ubuntu-24.04
-    outputs:
-      ir: ${{ steps.d.outputs.ir }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - id: d
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          re='^(manifest/|src/|kernel/|linux$|meson\.build$|meson_options\.txt$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/actions/|\.github/workflows/ci\.yml$)'
-          if git diff --name-only "$BASE" HEAD | grep -qE "$re"; then
-            echo "ir=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ir=false" >> "$GITHUB_OUTPUT"; echo "::notice::el cambio no toca lo que cambia el IR: smoke-extraer no corre"
-          fi
-
-  # Smoke de la extracción: la cadena de punta a punta (kbuild, src/extract, src/merge, src/since) con lo mínimo, el
-  # manifiesto del smoke (cuatro syscalls) y la feature wayland (-Dsmoke=true), y el kernel en sparse sólo para esos
-  # manifiestos. La disponibilidad va explícita (-Ddisponibilidad=enabled): es la única prueba en un PR de que src/since
-  # habla con el espejo de GitHub; si no, un error ahí aparecería recién en el CD, al publicar. Cuesta lo mismo que en
-  # el CD (bajar la historia, ~90 MiB): no depende de cuántos ítems haya. La extracción completa, con todos los
-  # manifiestos, es la del CD. No publica: el IR queda como artifact del run.
-  smoke-extraer:
-    needs: cambios
-    if: needs.cambios.outputs.ir == 'true'
-    runs-on: ubuntu-24.04
-    container: docker.io/library/rust:1.98.1-slim-trixie
-    steps:
-      - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/kernel-sparse
-        with:
-          manifiestos: manifest/smoke.manifest manifest/features/wayland.manifest
-      # kbuild pide make, flex, bison, bc, libelf y openssl; headers_install, rsync; LLVM=1, lld.
-      - uses: ./.github/actions/llvm
-        with:
-          extra: lld-23 make flex bison bc libelf-dev libssl-dev python3 rsync
-      - run: meson setup build -Dextraer=enabled -Ddisponibilidad=enabled -Dsmoke=true
-      - run: meson compile -C build
-      - run: meson test -C build --print-errorlogs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ir-smoke
-          path: build/UAPI.merged.json
-          if-no-files-found: error

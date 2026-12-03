@@ -1,4 +1,6 @@
-# Las actions van fijadas por SHA; Dependabot propone el PR cuando sale una versión nueva. Lo mismo para Cargo.
+# Las actions van fijadas por SHA; Dependabot propone el PR cuando sale una versión nueva. Lo mismo para Cargo: el
+# workspace de la raíz (los dos generadores) es el que tiene dependencias de crates.io; el crate (uapi/midland-uapi) y
+# uapi/tests/ no tienen, pero van por si las suman.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -6,6 +8,6 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: cargo
-    directory: /
+    directories: ["/", "/uapi/midland-uapi", "/uapi/tests/hello", "/uapi/tests/disponible"]
     schedule:
       interval: weekly
