@@ -1,34 +1,20 @@
 # CD de core-generator: extraer del kernel fijado y publicar el IR (UAPI.merged.json) en una GitHub Release.
 #
-# GitHub Flow: lo que entra a main es publicable. Publicar es subir VERSION en un PR: al unirlo, este workflow ve una
-# versión sin tag, extrae el IR y espera la aprobación del environment `release`. Con la aprobación crea el tag vX.Y.Z
-# y la Release con el IR. Una versión X.Y.Z-rc.N sale como pre-release. Si VERSION ya tiene tag, no publica nada.
-#
-# En un PR que toca lo que cambia el IR (manifiestos, el generador, el kernel), extrae igual y deja el IR como artifact
-# del run, sin publicar: el PR muestra que la extracción anda antes de unirlo. A mano (workflow_dispatch), lo mismo en
-# cualquier rama.
+# GitHub Flow: lo que entra a main es publicable. Publicar es subir VERSION en un PR: el CD corre sólo cuando un push a
+# main cambia VERSION (no en los PR, ni en los merges que no la tocan). Si esa versión no tiene tag, extrae el IR y
+# espera la aprobación del environment `release`; con la aprobación crea el tag vX.Y.Z y la Release con el IR. Una
+# versión X.Y.Z-rc.N sale como pre-release. A mano (workflow_dispatch) extrae en cualquier rama, sin publicar.
 #
 # La extracción corre en la imagen de los jobs del CI (Debian trixie, LLVM 19): el IR publicado lo produce sólo el CI,
 # con libclang fijado.
 name: cd
 
 on:
+  # Sólo cuando cambia VERSION en main: publicar es subir VERSION en un PR. Un merge que no la toca no corre el CD.
   push:
     branches: [main]
-  pull_request:
-    paths:
-      - manifest/**
-      - src/**
-      - kernel/**
-      - linux
-      - meson.build
-      - meson_options.txt
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - VERSION
-      - .github/workflows/cd.yml
-      - .github/actions/**
+    paths: [VERSION]
+  # A mano, cuando se pide: extrae en la rama elegida y deja el IR como artifact, sin publicar.
   workflow_dispatch:
 
 permissions:
@@ -41,7 +27,7 @@ defaults:
 
 concurrency:
   group: cd-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   preparar:
