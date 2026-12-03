@@ -1,2 +1,2 @@
-# clang-tidy (meson: ninja clang-tidy) sólo sobre el frontend.
-frontend/**/*
+# clang-tidy (meson: ninja clang-tidy) sólo sobre src/extract.
+src/extract/**/*

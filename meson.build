@@ -1,13 +1,14 @@
-# core/generator: lee el kernel fijado (el submódulo linux) según los manifiestos (manifest/) y emite el IR, que
-# consumen los backends (el primero, core/uapi: el crate midland-uapi). Sólo se procesa lo que piden los manifiestos.
+# core-generator: lee el kernel fijado (el submódulo linux) según los manifiestos (manifest/) y emite el IR, que
+# consumen los backends (el primero, core-uapi: el crate midland-uapi). Sólo se procesa lo que piden los manifiestos.
 #
 #   git submodule update --init --checkout --depth 1 linux   # el kernel fijado
 #   CC=clang meson setup build && meson compile -C build     # el IR: build/UAPI.merged.json
-#   meson test -C build                                      # las pruebas del frontend
+#   meson test -C build                                      # las pruebas
 #
-# Cada paso corre la herramienta propia: make (kbuild) configura el kernel y compila los .c que nombran los
-# manifiestos; el frontend (frontend/, C23 con libclang) lee el kernel y emite un IR por manifiesto; cargo compila
-# tools/ (Rust), y midland-ir-merge junta la base y las features en un solo IR, cada ítem con su gate.
+# El generador, por dominio (src/):
+#   src/extract  C23 con libclang: lee el kernel y emite un IR por manifiesto (midland-c-ir);
+#   src/merge    Rust: junta la base y las features en un solo IR, cada ítem con su gate (midland-ir-merge);
+# Lo del kernel (kbuild y kernel.config) está en kernel/. Cada paso corre la herramienta propia: make, cargo y clang.
 project('midland-generator', 'c',
   version: files('VERSION'),
   meson_version: '>= 1.4',
@@ -27,26 +28,21 @@ hay_kernel = fs.is_file(kernel / 'Makefile')
 extraer = get_option('extraer').require(hay_kernel,
   error_message: 'falta el kernel fijado en linux/: git submodule update --init --checkout --depth 1 linux').allowed()
 
-subdir('frontend')
-
-# tools/ (Rust) con cargo, en su propio target/ dentro del builddir. cargo corre con -C / para no ver el [patch] del árbol
-# ~/midland2 (escribiría [[patch.unused]] en el Cargo.lock); desde / rustup no encuentra el rust-toolchain.toml, así
-# que el toolchain fijado va explícito.
-cargo = find_program('cargo')
+# El código del generador (src/meson.build): src/extract (C23) y src/merge (Rust). Da `extract` y `merge`. cargo usa el
+# toolchain fijado de rust-toolchain.toml.
 toolchain = ''
 foreach l : fs.read('rust-toolchain.toml').split('\n')
   if l.startswith('channel')
     toolchain = l.split('"')[1]
   endif
 endforeach
-rust_env = {'RUSTC_BOOTSTRAP': '1', 'RUSTUP_TOOLCHAIN': toolchain}
-subdir('tools')
+subdir('src')
 
 # Los manifiestos: la base y una feature por manifiesto.
 base = 'manifest/base.manifest'
 features = ['audio', 'senales', 'wayland']
 
-# Los .c del kernel que nombran los manifiestos (`src` y `tu`): el frontend los lee con las banderas reales de kbuild.
+# Los .c del kernel que nombran los manifiestos (`src` y `tu`): src/extract los lee con las banderas reales de kbuild.
 manifests = [base]
 foreach f : features
   manifests += 'manifest/features/' + f + '.manifest'
@@ -75,11 +71,11 @@ rev = run_command('git', '-C', kernel, 'rev-parse', 'HEAD', check: true).stdout(
 # 1. kbuild: el kernel fijado configurado (allyesconfig, con kernel.config encima) fuera del árbol, en build/kernel.
 subdir('kernel')
 
-# 2. El frontend sobre el kernel: un IR (JSON) por manifiesto.
+# 2. src/extract sobre el kernel: un IR (JSON) por manifiesto.
 ir_base = custom_target('ir-base',
   output: 'UAPI.json',
   input: [base, kernel_cc, syscalls_h],
-  command: [frontend, '--kernel', kernel, '--kbuild', kernel_dir, '--tbl', '@INPUT2@', '--rev', rev,
+  command: [extract, '--kernel', kernel, '--kbuild', kernel_dir, '--tbl', '@INPUT2@', '--rev', rev,
             '--config', 'allyesconfig', '--manifest', '@INPUT0@', '--manifest-sha256', fs.hash(base, 'sha256'),
             '--out', '@OUTPUT@'],
 )
@@ -89,13 +85,13 @@ foreach f : features
   feature_irs += custom_target('ir-' + f,
     output: 'UAPI-' + f + '.json',
     input: [m, kernel_cc, syscalls_h],
-    command: [frontend, '--kernel', kernel, '--kbuild', kernel_dir, '--tbl', '@INPUT2@', '--rev', rev,
+    command: [extract, '--kernel', kernel, '--kbuild', kernel_dir, '--tbl', '@INPUT2@', '--rev', rev,
               '--config', 'allyesconfig', '--manifest', '@INPUT0@', '--manifest-sha256', fs.hash(m, 'sha256'),
               '--out', '@OUTPUT@'],
   )
 endforeach
 
-# 3. La base y las features juntadas en un solo IR: build/UAPI.merged.json, lo que publica el generador.
+# 3. src/merge: la base y las features juntadas en un solo IR, build/UAPI.merged.json: lo que publica el generador.
 merge_args = []
 foreach i : range(features.length())
   merge_args += features[i] + '=@INPUT' + (i + 1).to_string() + '@'
@@ -103,7 +99,8 @@ endforeach
 ir = custom_target('ir',
   output: 'UAPI.merged.json',
   input: [ir_base] + feature_irs,
-  command: [tools_bins[0], '@INPUT0@', '@OUTPUT@'] + merge_args,
+  command: [merge, '@INPUT0@', '@OUTPUT@'] + merge_args,
   build_by_default: true,
 )
+
 endif

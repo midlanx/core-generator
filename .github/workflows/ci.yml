@@ -1,0 +1,160 @@
+# CI de core-generator: en cada PR y en cada push a main, que el código del repo esté sano, rápido y sin el kernel.
+# Son los jobs que tenía el .gitlab-ci.yml, pasados a GitHub Actions. El secret scanning lo hace GitHub (push
+# protection), sin job.
+#
+# Todos corren en la imagen de Rust 1.98.1 (rust-toolchain.toml) sobre Debian trixie, que trae LLVM 19: la versión
+# de clang-format y clang-tidy que vale es la del CI.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# bash con pipefail (`bash --noprofile --norc -eo pipefail`): un fallo antes de un `| tee` hace fallar el paso.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # src/merge (Rust): formato, lints y sus pruebas.
+  merge-fmt-clippy-test:
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  # src/extract (C23 con libclang), sin el kernel (meson -Dextraer=disabled). Los targets clang-format-check y
+  # clang-tidy los arma Meson solo, porque existen .clang-format y .clang-tidy.
+  extract-formato:
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/llvm19
+      - run: meson setup build -Dextraer=disabled
+      - run: ninja -C build clang-format-check
+
+  extract-lint:
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/llvm19
+      - run: meson setup build -Dextraer=disabled
+      - run: ninja -C build clang-tidy
+
+  # Cada unidad pura aislada, sin libclang, con ASan y UBSan (las opciones del proyecto); y los adaptadores de libclang
+  # sobre C escrito en la prueba (en memoria), más el smoke del binario.
+  extract-pruebas:
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [extract-unit, extract-integracion]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/llvm19
+      - run: meson setup build -Dextraer=disabled
+      - run: meson test -C build --suite ${{ matrix.suite }} --print-errorlogs
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-${{ matrix.suite }}
+          path: build/meson-logs/testlog.junit.xml
+          if-no-files-found: ignore
+
+  # Cobertura de las dos suites, con la de clang (-fprofile-instr-generate -fcoverage-mapping) y llvm-cov. El reporte
+  # va al resumen del job y el lcov queda como artifact.
+  extract-cobertura:
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/llvm19
+      - run: >-
+          meson setup build-cov -Dextraer=disabled -Db_sanitize=none
+          -Dc_args='-fprofile-instr-generate -fcoverage-mapping' -Dc_link_args=-fprofile-instr-generate
+      - run: >-
+          LLVM_PROFILE_FILE=$PWD/build-cov/prof/%p-%m.profraw
+          meson test -C build-cov --suite extract-unit --suite extract-integracion --print-errorlogs
+      - name: llvm-cov
+        run: |
+          llvm-profdata merge -sparse build-cov/prof/*.profraw -o build-cov/cov.profdata
+          objs=()
+          for t in build-cov/src/extract/tests/unit_* build-cov/src/extract/tests/integ_* build-cov/src/extract/midland-c-ir; do
+            if [ -f "$t" ] && [ -x "$t" ]; then objs+=(-object "$t"); fi
+          done
+          llvm-cov report --show-region-summary=false --show-branch-summary=false -instr-profile build-cov/cov.profdata "${objs[@]}" -ignore-filename-regex='src/extract/tests/' | tee build-cov/report.txt
+          llvm-cov export -format=lcov -instr-profile build-cov/cov.profdata "${objs[@]}" -ignore-filename-regex='src/extract/tests/' > build-cov/lcov.info
+          { echo '### Cobertura de src/extract'; echo '```'; cat build-cov/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cobertura
+          path: build-cov/lcov.info
+
+  # La regla dura de Rust: ninguna libc, ni transitiva (deny.toml).
+  cargo-deny-sin-libc:
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+      - id: deny-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /usr/local/cargo/bin/cargo-deny
+          key: cargo-deny-0.22.2
+      - if: steps.deny-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-deny@0.22.2
+      - run: cargo deny --manifest-path Cargo.toml check bans
+
+  # En el PR, sólo un aviso: no todo PR sube la versión. VERSION es X.Y.Z, o X.Y.Z-rc.N para un release candidate;
+  # el aviso dice si su tag ya existe.
+  version:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    continue-on-error: true
+    steps:
+      - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: |
+          git config --global --add safe.directory "$PWD"
+          v=$(tr -d '[:space:]' < VERSION)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::la versión '$v' de VERSION no es X.Y.Z ni X.Y.Z-rc.N"; exit 1; }
+          ultimo=$(git tag -l 'v[0-9]*' | sort -V | tail -1 || true)
+          echo "último tag: ${ultimo:-ninguno}"
+          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
+            echo "::error::v$v ya existe: para publicar, subí VERSION en este PR."; exit 1
+          else
+            echo "::notice::VERSION es v$v, sin tag todavía."
+          fi
