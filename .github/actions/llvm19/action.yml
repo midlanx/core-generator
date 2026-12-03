@@ -1,6 +1,7 @@
-# LLVM 19 fijado (Debian trixie), con lo que pide el frontend: clang, clang-format, clang-tidy, libclang, llvm-cov y
-# llvm-profdata, más Meson y Ninja. /usr/lib/llvm-19/bin trae todo sin sufijo y va primero en el PATH. Corre dentro de
-# la imagen rust:1.98.1-slim-trixie de los jobs.
+# LLVM 19 fijado (Debian trixie), con lo que pide src/extract: clang, clang-format, clang-tidy, libclang, llvm-cov y
+# llvm-profdata, más Meson y Ninja. /usr/lib/llvm-19/bin trae todo sin sufijo y va primero en el PATH, y CC=clang
+# queda para el resto del job (sólo en los jobs que usan esta action: los demás compilan con lo de la imagen). Corre
+# dentro de la imagen rust:1.98.1-slim-trixie de los jobs.
 name: llvm19
 description: LLVM 19 de Debian trixie, Meson y Ninja
 inputs:
@@ -18,4 +19,5 @@ runs:
           libclang-19-dev libclang-rt-19-dev clang-format-19 clang-tidy-19 meson ninja-build python3-pip \
           ${{ inputs.extra }} >/dev/null
         echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+        echo CC=clang >> "$GITHUB_ENV"
         /usr/lib/llvm-19/bin/clang --version | head -1
