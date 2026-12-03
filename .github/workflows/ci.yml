@@ -1,4 +1,6 @@
-# CI de core-generator: en cada PR y en cada push a main, que el código del repo esté sano, rápido y sin el kernel.
+# CI de core-generator: en cada PR, que el código esté sano. Corre sólo en el PR: el ruleset de main exige la rama al día
+# con main, así que lo que el PR prueba es exactamente lo que queda en main; el merge no lo repite (dispara sólo el CD,
+# y sólo si cambió VERSION).
 # Son los jobs que tenía el .gitlab-ci.yml, pasados a GitHub Actions. El secret scanning lo hace GitHub (push
 # protection), sin job.
 #
@@ -8,8 +10,6 @@ name: ci
 
 on:
   pull_request:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -171,11 +171,8 @@ jobs:
           fetch-depth: 0
       - id: d
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "ir=true" >> "$GITHUB_OUTPUT"; echo "::notice::sin base para comparar: corre smoke-extraer"; exit 0
-          fi
           re='^(manifest/|src/|kernel/|linux$|meson\.build$|meson_options\.txt$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/actions/|\.github/workflows/ci\.yml$)'
           if git diff --name-only "$BASE" HEAD | grep -qE "$re"; then
             echo "ir=true" >> "$GITHUB_OUTPUT"

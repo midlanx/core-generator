@@ -95,8 +95,9 @@ sin la historia de GitLab (William: "van sin historia. empiezan como están ahor
 - Una rama por cambio, desde `main`, y un PR. Lo que entra a `main` es publicable.
 - La versión tiene una sola fuente: `VERSION`, `X.Y.Z` o `X.Y.Z-rc.N` para un release candidate.
 
-**El CI** (`.github/workflows/ci.yml`), en cada PR y en cada push a `main`, rápido y sin el kernel
-(`-Dextraer=disabled`). Corre en la imagen `rust:1.98.1-slim-trixie`, con LLVM 19 (`.github/actions/llvm19`): la
+**El CI** (`.github/workflows/ci.yml`) corre **sólo en los PR**: el ruleset de `main` exige la rama al día con `main`,
+así que el PR prueba exactamente lo que queda en `main` y el merge no lo repite. Sin el kernel (`-Dextraer=disabled`),
+salvo `smoke-extraer`. Corre en la imagen `rust:1.98.1-slim-trixie`, con LLVM 19 (`.github/actions/llvm19`): la
 versión de clang-format y clang-tidy que vale es la del CI. Jobs:
 - `merge-fmt-clippy-test`: `cargo fmt --check`, `cargo clippy -D warnings` y `cargo test` de src/merge;
 - `extract-formato` (clang-format-check), `extract-lint` (clang-tidy), `extract-pruebas` (las suites `extract-unit`
