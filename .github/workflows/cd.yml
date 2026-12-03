@@ -1,0 +1,125 @@
+# CD de core-generator: extraer del kernel fijado y publicar el IR (UAPI.merged.json) en una GitHub Release.
+#
+# GitHub Flow: lo que entra a main es publicable. Publicar es subir VERSION en un PR: al unirlo, este workflow ve una
+# versión sin tag, extrae el IR y espera la aprobación del environment `release`. Con la aprobación crea el tag vX.Y.Z
+# y la Release con el IR. Una versión X.Y.Z-rc.N sale como pre-release. Si VERSION ya tiene tag, no publica nada.
+#
+# En un PR que toca lo que cambia el IR (manifiestos, el generador, el kernel), extrae igual y deja el IR como artifact
+# del run, sin publicar: el PR muestra que la extracción anda antes de unirlo. A mano (workflow_dispatch), lo mismo en
+# cualquier rama.
+#
+# La extracción corre en la imagen de los jobs del CI (Debian trixie, LLVM 19): el IR publicado lo produce sólo el CI,
+# con libclang fijado.
+name: cd
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - manifest/**
+      - src/**
+      - kernel/**
+      - linux
+      - meson.build
+      - meson_options.txt
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - VERSION
+      - .github/workflows/cd.yml
+      - .github/actions/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# bash con pipefail (`bash --noprofile --norc -eo pipefail`): un fallo antes de un `| tee` hace fallar el paso.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  preparar:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publicar: ${{ steps.v.outputs.publicar }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: v
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::la versión '$v' de VERSION no es X.Y.Z ni X.Y.Z-rc.N"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [[ "$v" == *-rc.* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == push ]] \
+             && ! git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
+            echo "publicar=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::v$v no tiene tag: se extrae el IR y se publica con la aprobación de release."
+          else
+            echo "publicar=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::v$v: se extrae sin publicar (ya tiene tag, o no es un push a main)."
+          fi
+
+  # El kernel fijado (el submódulo linux, shallow) y la cadena completa de Meson: kbuild configura el kernel y compila
+  # los .c que nombran los manifiestos, src/extract emite un IR por manifiesto y src/merge los junta.
+  extraer:
+    needs: preparar
+    if: needs.preparar.outputs.publicar == 'true' || github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    steps:
+      - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: el kernel fijado
+        run: |
+          git config --global --add safe.directory '*'
+          git submodule update --init --checkout --depth 1 linux
+          git -C linux log -1 --format='linux: %H %s'
+      # kbuild pide make, flex, bison, bc, libelf y openssl; headers_install, rsync; LLVM=1, lld.
+      - uses: ./.github/actions/llvm19
+        with:
+          extra: lld-19 make flex bison bc libelf-dev libssl-dev python3 rsync
+      - run: meson setup build -Dextraer=enabled
+      - run: meson compile -C build
+      - run: meson test -C build --print-errorlogs
+      - run: sha256sum UAPI.merged.json | tee SHA256SUMS
+        working-directory: build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ir
+          path: |
+            build/UAPI.merged.json
+            build/SHA256SUMS
+          if-no-files-found: error
+
+  # Sólo con la aprobación del environment release: el tag vX.Y.Z sobre el commit del push y la Release con el IR.
+  publicar:
+    needs: [preparar, extraer]
+    if: needs.preparar.outputs.publicar == 'true'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ir
+      - run: sha256sum -c SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.preparar.outputs.version }}
+          PRERELEASE: ${{ needs.preparar.outputs.prerelease }}
+        run: |
+          flags=()
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); else flags+=(--latest); fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --generate-notes "${flags[@]}" UAPI.merged.json SHA256SUMS

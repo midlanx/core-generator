@@ -105,6 +105,19 @@ versión de clang-format y clang-tidy que vale es la del CI. Jobs:
 - `cargo-deny-sin-libc`: ninguna libc en el código de Rust, ni transitiva (`deny.toml`);
 - `version` (en el PR, aviso): `VERSION` con formato válido, y si su tag ya existe.
 
+**El CD** (`.github/workflows/cd.yml`): publicar es subir `VERSION` en un PR. En un push a `main` cuya `VERSION` no
+tiene tag, extrae del kernel fijado (el submódulo `linux`, shallow) con `meson setup build -Dextraer=enabled`,
+`meson compile` y `meson test`, en la misma imagen del CI, y espera la aprobación del environment `release` (William).
+Con la aprobación crea el tag `vX.Y.Z` y la GitHub Release con `UAPI.merged.json` y `SHA256SUMS`; `X.Y.Z-rc.N` sale
+como pre-release (William: "el primer release es con v0.1.0-rc con release candidate"). En un PR que toca lo que cambia
+el IR (manifiestos, `src/`, `kernel/`, el kernel fijado), extrae igual y deja el IR como artifact del run, sin
+publicar; a mano (`workflow_dispatch`), lo mismo en cualquier rama.
+
+**El IR publicado lo produce sólo el CI** (LLVM 19 de Debian). Medido el 2026-12-02 contra el IR de Fedora con clang
+23: los valores, tamaños y offsets son idénticos; cambian `extractor.libclang`, cómo escribe clang el nombre (`c`) de 22
+campos de tipos anónimos y de un parámetro de `landlock_add_rule` (`const`), y `manifest.path`, que es relativo al
+builddir.
+
 Los secretos los vigila el secret scanning de GitHub. Las actions van fijadas por SHA; Dependabot
 (`.github/dependabot.yml`) propone las actualizaciones de las actions y de Cargo.
 
