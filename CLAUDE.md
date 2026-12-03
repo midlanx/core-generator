@@ -132,8 +132,8 @@ la del CI. Jobs:
 - `extract-formato` (clang-format-check), `extract-lint` (clang-tidy), `extract-pruebas` (las suites `extract-unit`
   y `extract-integracion`, con el JUnit como artifact) y `extract-cobertura` (llvm-cov: el reporte en el resumen
   del job y el lcov como artifact);
-- `cargo-deny-sin-libc`: ninguna libc en el código de Rust, ni transitiva (`deny.toml`), en el workspace y en los
-  paquetes de prueba de midland-uapi;
+- `cargo-deny-sin-libc`: ninguna libc en el código de Rust, ni transitiva (`deny.toml`), en el workspace. Los paquetes
+  de prueba de midland-uapi dependen del crate generado: los revisa `meson test` en `smoke-extraer` (`sin libc …`);
 - `version` (en el PR, aviso): `VERSION` con formato válido, y si su tag ya existe;
 - `smoke-extraer`: de punta a punta con el kernel en **sparse checkout**: extrae, genera el crate y corre `meson test`
   (el generador y midland-uapi). Sólo si el cambio toca lo que cambia el IR o el crate (lo decide el job `cambios`:
