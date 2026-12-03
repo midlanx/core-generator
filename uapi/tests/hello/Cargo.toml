@@ -1,0 +1,24 @@
+[package]
+name = "midland-hello"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Prueba: binario Rust no_std, sin libc, que usa SOLO el crate midland-uapi"
+
+# Un paquete aparte, raíz de lo suyo: consume el crate del repo con su src/gen/ ya generado.
+[workspace]
+
+[dependencies]
+midland-uapi = { path = "../../midland-uapi" }
+
+[features]
+# Activa código que el compilador TIENE que rechazar (usar un fd después de cerrarlo).
+compile_fail_demo = []
+
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

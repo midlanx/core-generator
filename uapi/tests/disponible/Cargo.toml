@@ -1,0 +1,19 @@
+[package]
+name = "midland-disponible"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "PoC del @available: las syscalls posteriores a la v4.0 con su prueba, y su alternativa en un kernel viejo (simulado con seccomp)"
+
+# Un paquete aparte, raíz de lo suyo: consume el crate del repo con su src/gen/ ya generado.
+[workspace]
+
+[dependencies]
+midland-uapi = { path = "../../midland-uapi" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
