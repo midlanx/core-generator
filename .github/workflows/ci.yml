@@ -158,3 +158,51 @@ jobs:
           else
             echo "::notice::VERSION es v$v, sin tag todavía."
           fi
+
+  # ¿El cambio toca lo que cambia el IR? (los manifiestos, el generador, kbuild, el kernel fijado, el build.) Si no,
+  # smoke-extraer no corre: un PR de docs o de CI no baja el kernel.
+  cambios:
+    runs-on: ubuntu-24.04
+    outputs:
+      ir: ${{ steps.d.outputs.ir }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: d
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "ir=true" >> "$GITHUB_OUTPUT"; echo "::notice::sin base para comparar: corre smoke-extraer"; exit 0
+          fi
+          re='^(manifest/|src/|kernel/|linux$|meson\.build$|meson_options\.txt$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/actions/|\.github/workflows/ci\.yml$)'
+          if git diff --name-only "$BASE" HEAD | grep -qE "$re"; then
+            echo "ir=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ir=false" >> "$GITHUB_OUTPUT"; echo "::notice::el cambio no toca lo que cambia el IR: smoke-extraer no corre"
+          fi
+
+  # Smoke de la extracción: la cadena completa (kbuild, src/extract, src/merge) y meson test con el kernel fijado en
+  # sparse checkout (.github/actions/kernel-sparse). No publica: el IR queda como artifact del run.
+  smoke-extraer:
+    needs: cambios
+    if: needs.cambios.outputs.ir == 'true'
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    steps:
+      - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/kernel-sparse
+      # kbuild pide make, flex, bison, bc, libelf y openssl; headers_install, rsync; LLVM=1, lld.
+      - uses: ./.github/actions/llvm19
+        with:
+          extra: lld-19 make flex bison bc libelf-dev libssl-dev python3 rsync
+      - run: meson setup build -Dextraer=enabled
+      - run: meson compile -C build
+      - run: meson test -C build --print-errorlogs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ir-smoke
+          path: build/UAPI.merged.json
+          if-no-files-found: error
