@@ -57,7 +57,8 @@ jobs:
 
   # El kernel fijado en sparse checkout, sólo lo que usan los manifiestos (.github/actions/kernel-sparse; el IR sale
   # idéntico byte a byte al del kernel completo), y la cadena completa de Meson: kbuild configura el kernel y compila
-  # los .c que nombran los manifiestos, src/extract emite un IR por manifiesto y src/merge los junta.
+  # los .c que nombran los manifiestos, src/extract emite un IR por manifiesto, src/merge los junta y src/since le
+  # agrega el `desde` de cada ítem.
   extraer:
     needs: preparar
     if: needs.preparar.outputs.publicar == 'true' || github.event_name != 'push'
@@ -73,7 +74,9 @@ jobs:
       - uses: ./.github/actions/llvm
         with:
           extra: lld-23 make flex bison bc libelf-dev libssl-dev python3 rsync
-      - run: meson setup build -Dextraer=enabled
+      # -Ddisponibilidad=enabled: el IR publicado trae siempre el `desde` de cada ítem (src/since, contra la historia
+      # del kernel en el espejo de GitHub; medido el 2026-12-03 en local: ~90 MiB y ~14 s desde cero).
+      - run: meson setup build -Dextraer=enabled -Ddisponibilidad=enabled
       - run: meson compile -C build
       - run: meson test -C build --print-errorlogs
       - run: sha256sum UAPI.merged.json | tee SHA256SUMS

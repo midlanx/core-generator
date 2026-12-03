@@ -299,7 +299,7 @@ static void emit(const char *out, const char *rev, const char *config, char **sr
 			json_obj_end(&j);
 		}
 		json_arr_end(&j);
-		/* La disponibilidad: el sondeo sale del manifiesto; `desde` lo escribe el job que la calcula. */
+		/* La disponibilidad: el sondeo sale del manifiesto; `desde` lo escribe src/since sobre el IR juntado. */
 		const manifest_probe_t *probe = g_man ? manifest_probe(g_man, s->name) : nullptr;
 		if (probe)
 			emit_probe(&j, probe);

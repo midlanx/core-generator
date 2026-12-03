@@ -8,6 +8,7 @@
 # El generador, por dominio (src/):
 #   src/extract  C23 con libclang: lee el kernel y emite un IR por manifiesto (midland-c-ir);
 #   src/merge    Rust: junta la base y las features en un solo IR, cada ítem con su gate (midland-ir-merge);
+#   src/since    Rust: le agrega a cada ítem desde qué versión del kernel existe (midland-ir-since).
 # Lo del kernel (kbuild y kernel.config) está en kernel/. Cada paso corre la herramienta propia: make, cargo y clang.
 project('midland-generator', 'c',
   version: files('VERSION'),
@@ -27,9 +28,12 @@ kernel = meson.project_source_root() / 'linux'
 hay_kernel = fs.is_file(kernel / 'Makefile')
 extraer = get_option('extraer').require(hay_kernel,
   error_message: 'falta el kernel fijado en linux/: git submodule update --init --checkout --depth 1 linux').allowed()
+# La disponibilidad (`desde`) sólo tiene sentido sobre un IR extraído; con auto, va siempre que se extrae.
+disponibilidad = get_option('disponibilidad').require(extraer,
+  error_message: 'la disponibilidad se calcula sobre el IR extraído: falta -Dextraer').allowed()
 
-# El código del generador (src/meson.build): src/extract (C23) y src/merge (Rust). Da `extract` y `merge`. cargo usa el
-# toolchain fijado de rust-toolchain.toml.
+# El código del generador (src/meson.build): src/extract (C23), src/merge y src/since (Rust). Da `extract`, `merge` y
+# `since`. cargo usa el toolchain fijado de rust-toolchain.toml.
 toolchain = ''
 foreach l : fs.read('rust-toolchain.toml').split('\n')
   if l.startswith('channel')
@@ -97,16 +101,30 @@ foreach f : features
   )
 endforeach
 
-# 3. src/merge: la base y las features juntadas en un solo IR, build/UAPI.merged.json: lo que publica el generador.
+# 3. src/merge: la base y las features juntadas en un solo IR. Sin la disponibilidad es build/UAPI.merged.json.
 merge_args = []
 foreach i : range(features.length())
   merge_args += features[i] + '=@INPUT' + (i + 1).to_string() + '@'
 endforeach
-ir = custom_target('ir',
-  output: 'UAPI.merged.json',
+ir_merged = custom_target('ir-merged',
+  output: disponibilidad ? 'UAPI.sin-desde.json' : 'UAPI.merged.json',
   input: [ir_base] + feature_irs,
   command: [merge, '@INPUT0@', '@OUTPUT@'] + merge_args,
   build_by_default: true,
 )
+
+# 4. src/since: desde qué versión del kernel existe cada syscall, constante e ioctl del IR (el campo `desde`), en
+# build/UAPI.merged.json: lo que publica el generador. La historia del kernel (un commit por release, sin blobs, del
+# espejo de GitHub) queda en build/linux-historia: la primera vez baja ~90 MiB; después sólo lo que falte.
+if disponibilidad
+  ir = custom_target('ir',
+    output: 'UAPI.merged.json',
+    input: ir_merged,
+    command: [since, '@INPUT@', '@OUTPUT@', '--history', meson.current_build_dir() / 'linux-historia'],
+    build_by_default: true,
+  )
+else
+  ir = ir_merged
+endif
 
 endif
