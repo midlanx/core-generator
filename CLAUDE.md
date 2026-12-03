@@ -15,7 +15,7 @@ hacerlo asi"):
 - **El kernel y los manifiestos viven acá**, porque deciden qué se extrae. Pedir algo nuevo del kernel es un MR a
   este repo: se agrega al manifiesto base o al de una feature (audio, senales, wayland…).
 - **Los backends viven en repos aparte y no necesitan el kernel.** El primero es
-  [core/uapi](https://gitlab.com/midland2/core/uapi): IR → crate Rust `midland-uapi`, con `quote` y `prettyplease`.
+  [core-uapi](https://github.com/midlanx/core-uapi): IR → crate Rust `midland-uapi`, con `quote` y `prettyplease`.
   Otro lenguaje (Swift, C23, Python) sería otro repo que consume el mismo IR.
 - **La disponibilidad por versión del kernel** (el @available) sale de acá, incremental: cuando sale una versión
   nueva se procesa sólo esa, y cuando un manifiesto pide un ítem nuevo se calcula sólo ese ítem.
@@ -85,17 +85,28 @@ En src/extract, lo que se pueda probar sin libclang va en `extract-puro` con su 
 archivos ni procesos); los adaptadores sólo traducen cursores de libclang a esa parte pura y se prueban en
 `integ_libclang.c` con C escrito en memoria. Las pruebas nuevas se registran en `src/extract/tests/meson.build`.
 
-## Cómo se trabaja el repo
+## Cómo se trabaja el repo: GitHub Flow
 
-GitLab Flow, igual que el resto de midland2 ([platform/docs, docs/gitlab-flow.md](https://gitlab.com/midland2/platform/docs/-/blob/feat/poc/docs/gitlab-flow.md)):
-`main` protegida (nadie hace push; los Maintainers unen, sin force push), en modo PoC una sola rama `feat/poc` con
-un MR a `main`, releases por tag y GitLab Release. La versión tiene una sola fuente: `VERSION`.
+El repo vive en [github.com/midlanx/core-generator](https://github.com/midlanx/core-generator). Arrancó el 2026-12-02
+sin la historia de GitLab (William: "van sin historia. empiezan como están ahora los repos").
 
-**El pipeline** (`.gitlab-ci.yml`), por ahora sólo CI: en cada commit y en cada MR, rápido y sin el kernel. Jobs:
-`frontend-formato` (clang-format 19, el del CI), `frontend-lint` (clang-tidy), `frontend-unit`,
-`frontend-integracion`, `frontend-cobertura`, `ir-fmt-clippy-test`, `cargo-deny-sin-libc`, `secret_detection` y
-`version` (aviso en el MR). Corre en
-el runner de midland2 (en la máquina de William, podman sin root); los runners compartidos están apagados.
+**GitHub Flow** (William, 2026-12-02: "me gustaria que en github pues usaramos github flow. claramente"):
+- `main` protegida: todo entra por PR con el CI en verde; nadie hace push directo ni force push.
+- Una rama por cambio, desde `main`, y un PR. Lo que entra a `main` es publicable.
+- La versión tiene una sola fuente: `VERSION`, `X.Y.Z` o `X.Y.Z-rc.N` para un release candidate.
+
+**El CI** (`.github/workflows/ci.yml`), en cada PR y en cada push a `main`, rápido y sin el kernel
+(`-Dextraer=disabled`). Corre en la imagen `rust:1.98.1-slim-trixie`, con LLVM 19 (`.github/actions/llvm19`): la
+versión de clang-format y clang-tidy que vale es la del CI. Jobs:
+- `merge-fmt-clippy-test`: `cargo fmt --check`, `cargo clippy -D warnings` y `cargo test` de src/merge;
+- `extract-formato` (clang-format-check), `extract-lint` (clang-tidy), `extract-pruebas` (las suites `extract-unit`
+  y `extract-integracion`, con el JUnit como artifact) y `extract-cobertura` (llvm-cov: el reporte en el resumen
+  del job y el lcov como artifact);
+- `cargo-deny-sin-libc`: ninguna libc en el código de Rust, ni transitiva (`deny.toml`);
+- `version` (en el PR, aviso): `VERSION` con formato válido, y si su tag ya existe.
+
+Los secretos los vigila el secret scanning de GitHub. Las actions van fijadas por SHA; Dependabot
+(`.github/dependabot.yml`) propone las actualizaciones de las actions y de Cargo.
 
 ## Convenciones
 
