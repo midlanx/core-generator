@@ -29,13 +29,14 @@ extraer = get_option('extraer').require(hay_kernel,
   error_message: 'falta el kernel fijado en linux/: git submodule update --init --checkout --depth 1 linux').allowed()
 
 # El código del generador (src/meson.build): src/extract (C23) y src/merge (Rust). Da `extract` y `merge`. cargo usa el
-# toolchain fijado de rust-toolchain.toml.
+# toolchain fijado de rust-toolchain.toml (rust_env).
 toolchain = ''
 foreach l : fs.read('rust-toolchain.toml').split('\n')
   if l.startswith('channel')
     toolchain = l.split('"')[1]
   endif
 endforeach
+rust_env = {'RUSTC_BOOTSTRAP': '1', 'RUSTUP_TOOLCHAIN': toolchain}
 subdir('src')
 
 # Los manifiestos: la base y una feature por manifiesto.
@@ -104,3 +105,7 @@ ir = custom_target('ir',
 )
 
 endif
+
+# midland-uapi: el proyecto que consume el IR y escribe el crate midland-uapi (midland-uapi/meson.build). Con el kernel,
+# genera el crate y corre sus pruebas.
+subdir('midland-uapi')
