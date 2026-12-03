@@ -8,9 +8,10 @@ autobins = false
 default-run = "midland-uapi-rust"
 description = "Lee el IR del generador (UAPI.merged.json) y escribe src/gen/ del crate midland-uapi"
 
-# Herramienta del host: compila para el host, sin el target propio. Sin workspace: el crate (midland-uapi/), y
-# tests/hello y tests/disponible son paquetes aparte. Este Cargo.toml no tiene `[workspace]`, así que cargo no los
-# junta con éste: cada uno es la raíz de lo suyo.
+# Herramienta del host: compila para el host, sin el target propio. Es miembro del workspace de la raíz del repo (con
+# ir/src/merge e ir/src/since): un solo Cargo.lock, el de la raíz, y el [profile] de la raíz. El crate (midland-uapi/)
+# queda fuera del workspace (`exclude`), y tests/hello y tests/disponible tienen su propio `[workspace]`: cada uno es
+# la raíz de lo suyo.
 
 [dependencies]
 # El IR tipado (src/ir.rs): serde con structs, y la ruta del campo que no encaja en el mensaje de error.
@@ -38,6 +39,3 @@ path = "src/bin/vulkan.rs"
 [[bin]]
 name = "midland-vk-oracle"
 path = "src/bin/vk_oracle.rs"
-
-[profile.release]
-panic = "abort"
