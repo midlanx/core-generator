@@ -28,11 +28,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # src/merge (Rust): formato, lints y sus pruebas.
+  # El Rust del generador (src/merge y src/since): formato, lints y sus pruebas. El nombre del job es de cuando sólo
+  # estaba src/merge. La prueba de punta a punta de src/since arma un repo de git local (file://, sin red): pide git.
   merge-fmt-clippy-test:
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
+      - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -181,9 +183,12 @@ jobs:
             echo "ir=false" >> "$GITHUB_OUTPUT"; echo "::notice::el cambio no toca lo que cambia el IR: smoke-extraer no corre"
           fi
 
-  # Smoke de la extracción: la cadena de punta a punta (kbuild, src/extract, src/merge) con lo mínimo, el manifiesto
-  # del smoke (cuatro syscalls) y la feature wayland (-Dsmoke=true), y el kernel en sparse sólo para esos manifiestos.
-  # La extracción completa, con todos los manifiestos, es la del CD. No publica: el IR queda como artifact del run.
+  # Smoke de la extracción: la cadena de punta a punta (kbuild, src/extract, src/merge, src/since) con lo mínimo, el
+  # manifiesto del smoke (cuatro syscalls) y la feature wayland (-Dsmoke=true), y el kernel en sparse sólo para esos
+  # manifiestos. La disponibilidad va explícita (-Ddisponibilidad=enabled): es la única prueba en un PR de que src/since
+  # habla con el espejo de GitHub; si no, un error ahí aparecería recién en el CD, al publicar. Cuesta lo mismo que en
+  # el CD (bajar la historia, ~90 MiB): no depende de cuántos ítems haya. La extracción completa, con todos los
+  # manifiestos, es la del CD. No publica: el IR queda como artifact del run.
   smoke-extraer:
     needs: cambios
     if: needs.cambios.outputs.ir == 'true'
@@ -199,7 +204,7 @@ jobs:
       - uses: ./.github/actions/llvm
         with:
           extra: lld-23 make flex bison bc libelf-dev libssl-dev python3 rsync
-      - run: meson setup build -Dextraer=enabled -Dsmoke=true
+      - run: meson setup build -Dextraer=enabled -Ddisponibilidad=enabled -Dsmoke=true
       - run: meson compile -C build
       - run: meson test -C build --print-errorlogs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
