@@ -1,0 +1,13 @@
+# Manifiesto del smoke del CI (`meson setup -Dsmoke=true`): lo mínimo para probar la cadena de extracción de punta a
+# punta (kbuild, src/extract, src/merge), no lo que usa Midland. Con -Dsmoke=true va como base, con la feature wayland
+# (la más chica) para que el merge también corra. Lo que se publica sale siempre de base.manifest y sus features.
+#
+# Formato: el de base.manifest.
+
+src fs/open.c                         # openat, close
+src fs/read_write.c                   # read, write
+
+syscall openat
+syscall close
+syscall read
+syscall write

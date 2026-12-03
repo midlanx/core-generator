@@ -95,8 +95,9 @@ sin la historia de GitLab (William: "van sin historia. empiezan como están ahor
 - Una rama por cambio, desde `main`, y un PR. Lo que entra a `main` es publicable.
 - La versión tiene una sola fuente: `VERSION`, `X.Y.Z` o `X.Y.Z-rc.N` para un release candidate.
 
-**El CI** (`.github/workflows/ci.yml`), en cada PR y en cada push a `main`, rápido y sin el kernel
-(`-Dextraer=disabled`). Corre en la imagen `rust:1.98.1-slim-trixie`, con LLVM 19 (`.github/actions/llvm19`): la
+**El CI** (`.github/workflows/ci.yml`) corre **sólo en los PR**: el ruleset de `main` exige la rama al día con `main`,
+así que el PR prueba exactamente lo que queda en `main` y el merge no lo repite. Sin el kernel (`-Dextraer=disabled`),
+salvo `smoke-extraer`. Corre en la imagen `rust:1.98.1-slim-trixie`, con LLVM 19 (`.github/actions/llvm19`): la
 versión de clang-format y clang-tidy que vale es la del CI. Jobs:
 - `merge-fmt-clippy-test`: `cargo fmt --check`, `cargo clippy -D warnings` y `cargo test` de src/merge;
 - `extract-formato` (clang-format-check), `extract-lint` (clang-tidy), `extract-pruebas` (las suites `extract-unit`
@@ -104,6 +105,36 @@ versión de clang-format y clang-tidy que vale es la del CI. Jobs:
   del job y el lcov como artifact);
 - `cargo-deny-sin-libc`: ninguna libc en el código de Rust, ni transitiva (`deny.toml`);
 - `version` (en el PR, aviso): `VERSION` con formato válido, y si su tag ya existe.
+- `smoke-extraer`: la extracción de punta a punta con lo mínimo (William, 2026-12-02: "el smoke test es el de CD y
+  necesitamos algo mas simple para el smoke test solo generar base y solo unos cuantos syscalls"):
+  `meson setup -Dsmoke=true` extrae `manifest/smoke.manifest` (openat, close, read, write) como base, con la feature
+  wayland para que el merge también corra, y el kernel en sparse sólo para esos manifiestos. Medido el 2026-12-02 en la
+  máquina de William: la extracción del smoke tarda 14 s, la completa 58 s. Sólo si el cambio toca lo que cambia el IR
+  (lo decide el job `cambios`: `manifest/`, `src/`, `kernel/`, el kernel fijado, el build); un PR de docs no baja el
+  kernel. El IR del smoke queda como artifact (`ir-smoke`); no se publica.
+
+**El kernel en sparse** (`kernel/sparse-checkout.sh` y `.github/actions/kernel-sparse`): medido el 2026-12-02 con
+strace, la extracción abre 4.358 archivos del kernel (29 MB de 1,6 GB): los `Kconfig`/`Makefile`/`Kbuild` de todo el
+árbol (allyesconfig los lee todos), `include/`, `arch/x86/`, `scripts/`, lo de kbuild en `tools/`, y los `.c` de los
+manifiestos con sus headers. Los patrones cubren eso con margen por carpeta (~15.400 archivos con todos los
+manifiestos) y el IR sale idéntico byte a byte al del kernel completo (medido otra vez el 2026-12-02 con los patrones
+actuales). `kernel/sparse-checkout.sh MANIFIESTO...` arma los patrones para los manifiestos que se le pasan, más lo
+que `prepare` de kbuild compila siempre (`kernel/bounds.c`, `kernel/time/timeconst.bc`, `kernel/sched/`): el smoke
+los necesita porque sus manifiestos no traen esas carpetas. Se baja el mismo commit del espejo de GitHub
+(`torvalds/linux`), con `--depth 1` y `--filter=blob:none`: git.kernel.org no soporta `--filter`.
+
+**El CD** (`.github/workflows/cd.yml`): publicar es subir `VERSION` en un PR. En un push a `main` que cambia `VERSION`
+a una versión sin tag, extrae del kernel fijado en sparse, con todos los manifiestos, con `meson setup build -Dextraer=enabled`,
+`meson compile` y `meson test`, en la misma imagen del CI, y espera la aprobación del environment `release` (William).
+Con la aprobación crea el tag `vX.Y.Z` y la GitHub Release con `UAPI.merged.json` y `SHA256SUMS`; `X.Y.Z-rc.N` sale
+como pre-release (William: "el primer release es con v0.1.0-rc con release candidate"). **El CD corre sólo cuando un
+push a `main` cambia `VERSION`**: no en los PR ni en los merges que no la tocan. A mano (`workflow_dispatch`) extrae
+en cualquier rama y deja el IR como artifact, sin publicar.
+
+**El IR publicado lo produce sólo el CI** (LLVM 19 de Debian). Medido el 2026-12-02 contra el IR de Fedora con clang
+23: los valores, tamaños y offsets son idénticos; cambian `extractor.libclang`, cómo escribe clang el nombre (`c`) de 22
+campos de tipos anónimos y de un parámetro de `landlock_add_rule` (`const`), y `manifest.path`, que es relativo al
+builddir.
 
 Los secretos los vigila el secret scanning de GitHub. Las actions van fijadas por SHA; Dependabot
 (`.github/dependabot.yml`) propone las actualizaciones de las actions y de Cargo.

@@ -38,9 +38,15 @@ foreach l : fs.read('rust-toolchain.toml').split('\n')
 endforeach
 subdir('src')
 
-# Los manifiestos: la base y una feature por manifiesto.
-base = 'manifest/base.manifest'
-features = ['audio', 'senales', 'wayland']
+# Los manifiestos: la base y una feature por manifiesto. Con -Dsmoke=true (el smoke del CI), la base es el manifiesto
+# mínimo y la única feature es wayland, la más chica.
+if get_option('smoke')
+  base = 'manifest/smoke.manifest'
+  features = ['wayland']
+else
+  base = 'manifest/base.manifest'
+  features = ['audio', 'senales', 'wayland']
+endif
 
 # Los .c del kernel que nombran los manifiestos (`src` y `tu`): src/extract los lee con las banderas reales de kbuild.
 manifests = [base]
