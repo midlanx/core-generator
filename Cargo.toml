@@ -1,14 +1,9 @@
-# Los paquetes de Rust del repo: src/merge, del generador (junta los IR de cada manifiesto en el IR que se publica), y
-# midland-uapi, el proyecto que consume el IR y escribe el crate midland-uapi. Herramientas del host: compilan para el
-# host, sin el target propio. Las compila Meson (src/meson.build y midland-uapi/meson.build); no son crates publicados
-# (el que se publica es el crate generado).
-#
-# midland-uapi/tests/hello y midland-uapi/tests/disponible quedan fuera: consumen el crate generado
-# (build/midland-uapi/crate), que no existe hasta que corre el generador, y compilan para el target propio.
+# La parte del generador escrita en Rust: src/merge, que junta los IR de cada manifiesto en el IR que se publica.
+# Herramienta del host: compila para el host, sin el target propio.
+# La compila Meson (src/meson.build); no es un crate publicado.
 [workspace]
 resolver = "3"
-members = ["src/merge", "midland-uapi"]
-exclude = ["midland-uapi/tests/hello", "midland-uapi/tests/disponible"]
+members = ["src/merge"]
 
 [workspace.dependencies]
 serde_json = "1"

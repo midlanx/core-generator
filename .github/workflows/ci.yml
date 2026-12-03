@@ -27,9 +27,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # El Rust del repo (el workspace: src/merge y midland-uapi): formato, lints y sus pruebas. La de midland-uapi genera
-  # el crate desde un IR de ejemplo (midland-uapi/tests/fixture-v1.json) y verifica que compile.
-  rust-fmt-clippy-test:
+  # src/merge (Rust): formato, lints y sus pruebas.
+  merge-fmt-clippy-test:
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
@@ -115,8 +114,7 @@ jobs:
           name: cobertura
           path: build-cov/lcov.info
 
-  # La regla dura de Rust: ninguna libc, ni transitiva (deny.toml), en el workspace. Los paquetes de prueba de
-  # midland-uapi dependen del crate generado, que acá no existe: los revisa meson test en smoke-extraer.
+  # La regla dura de Rust: ninguna libc, ni transitiva (deny.toml).
   cargo-deny-sin-libc:
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
@@ -161,8 +159,8 @@ jobs:
             echo "::notice::VERSION es v$v, sin tag todavía."
           fi
 
-  # ¿El cambio toca lo que cambia el IR o el crate? (los manifiestos, el generador, kbuild, el kernel fijado,
-  # midland-uapi, el build.) Si no, smoke-extraer no corre: un PR de docs o de CI no baja el kernel.
+  # ¿El cambio toca lo que cambia el IR? (los manifiestos, el generador, kbuild, el kernel fijado, el build.) Si no,
+  # smoke-extraer no corre: un PR de docs o de CI no baja el kernel.
   cambios:
     runs-on: ubuntu-24.04
     outputs:
@@ -175,17 +173,15 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          re='^(manifest/|src/|kernel/|midland-uapi/|linux$|VERSION$|meson\.build$|meson_options\.txt$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/actions/|\.github/workflows/ci\.yml$)'
+          re='^(manifest/|src/|kernel/|linux$|meson\.build$|meson_options\.txt$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/actions/|\.github/workflows/ci\.yml$)'
           if git diff --name-only "$BASE" HEAD | grep -qE "$re"; then
             echo "ir=true" >> "$GITHUB_OUTPUT"
           else
             echo "ir=false" >> "$GITHUB_OUTPUT"; echo "::notice::el cambio no toca lo que cambia el IR: smoke-extraer no corre"
           fi
 
-  # Smoke de la extracción y del crate: la cadena completa (kbuild, src/extract, src/merge, midland-uapi) y meson test
-  # con el kernel fijado en sparse checkout (.github/actions/kernel-sparse): las pruebas del generador y las de
-  # midland-uapi (hello, disponible y el crate contra clang en cada vista). No publica: el IR y el crate quedan como
-  # artifact del run.
+  # Smoke de la extracción: la cadena completa (kbuild, src/extract, src/merge) y meson test con el kernel fijado en
+  # sparse checkout (.github/actions/kernel-sparse). No publica: el IR queda como artifact del run.
   smoke-extraer:
     needs: cambios
     if: needs.cambios.outputs.ir == 'true'
@@ -199,23 +195,11 @@ jobs:
       - uses: ./.github/actions/llvm19
         with:
           extra: lld-19 make flex bison bc libelf-dev libssl-dev python3 rsync
-      # Las pruebas de midland-uapi compilan para el target propio con build-std: piden rust-src.
-      - run: rustup component add rust-src
-      # cargo-deny, para que meson test corra `sin libc` en hello y disponible (con el crate generado).
-      - id: deny-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /usr/local/cargo/bin/cargo-deny
-          key: cargo-deny-0.22.2
-      - if: steps.deny-cache.outputs.cache-hit != 'true'
-        run: cargo install --locked cargo-deny@0.22.2
       - run: meson setup build -Dextraer=enabled
       - run: meson compile -C build
       - run: meson test -C build --print-errorlogs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: smoke
-          path: |
-            build/UAPI.merged.json
-            build/midland-uapi/crate/
+          name: ir-smoke
+          path: build/UAPI.merged.json
           if-no-files-found: error

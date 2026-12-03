@@ -12,9 +12,9 @@ cargo = find_program('cargo')
 merge = custom_target('merge',
   output: 'midland-ir-merge',
   input: [meson.project_source_root() / 'Cargo.toml', meson.project_source_root() / 'Cargo.lock'],
-  command: [cargo, '-Z', 'unstable-options', '-C', '/', 'build', '--release', '--quiet', '--locked', '-p', 'midland-ir-merge',
+  command: [cargo, '-Z', 'unstable-options', '-C', '/', 'build', '--release', '--quiet', '--locked',
             '--manifest-path', meson.project_source_root() / 'Cargo.toml',
             '--target-dir', meson.current_build_dir() / 'cargo', '--artifact-dir', meson.current_build_dir()],
-  env: rust_env,
+  env: {'RUSTC_BOOTSTRAP': '1', 'RUSTUP_TOOLCHAIN': toolchain},
   build_always_stale: true,
 )

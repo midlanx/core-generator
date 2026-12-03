@@ -1,11 +1,9 @@
-# CD de core-generator: extraer del kernel fijado, generar el IR (UAPI.merged.json) y el crate midland-uapi, y
-# publicarlos: el IR en una GitHub Release y el crate en crates.io, de la misma versión y del mismo commit.
+# CD de core-generator: extraer del kernel fijado y publicar el IR (UAPI.merged.json) en una GitHub Release.
 #
 # GitHub Flow: lo que entra a main es publicable. Publicar es subir VERSION en un PR: el CD corre sólo cuando un push a
-# main cambia VERSION (no en los PR, ni en los merges que no la tocan). Si esa versión no tiene tag, extrae, genera,
-# prueba y espera la aprobación del environment `release`; con la aprobación publica el crate en crates.io y crea el
-# tag vX.Y.Z y la Release con el IR. Una versión X.Y.Z-rc.N sale como pre-release (en GitHub y en crates.io, por el
-# semver). A mano (workflow_dispatch) extrae y genera en cualquier rama, sin publicar.
+# main cambia VERSION (no en los PR, ni en los merges que no la tocan). Si esa versión no tiene tag, extrae el IR y
+# espera la aprobación del environment `release`; con la aprobación crea el tag vX.Y.Z y la Release con el IR. Una
+# versión X.Y.Z-rc.N sale como pre-release. A mano (workflow_dispatch) extrae en cualquier rama, sin publicar.
 #
 # La extracción corre en la imagen de los jobs del CI (Debian trixie, LLVM 19): el IR publicado lo produce sólo el CI,
 # con libclang fijado.
@@ -57,9 +55,8 @@ jobs:
             echo "::notice::v$v: se extrae sin publicar (ya tiene tag, o no es un push a main)."
           fi
 
-  # El kernel fijado (el submódulo linux, shallow, completo) y la cadena completa de Meson: kbuild configura el kernel y
-  # compila los .c que nombran los manifiestos, src/extract emite un IR por manifiesto, src/merge los junta y
-  # midland-uapi escribe el crate. meson test corre las pruebas del generador y las de midland-uapi.
+  # El kernel fijado (el submódulo linux, shallow) y la cadena completa de Meson: kbuild configura el kernel y compila
+  # los .c que nombran los manifiestos, src/extract emite un IR por manifiesto y src/merge los junta.
   extraer:
     needs: preparar
     if: needs.preparar.outputs.publicar == 'true' || github.event_name != 'push'
@@ -77,20 +74,11 @@ jobs:
       - uses: ./.github/actions/llvm19
         with:
           extra: lld-19 make flex bison bc libelf-dev libssl-dev python3 rsync
-      # Las pruebas de midland-uapi compilan para el target propio con build-std: piden rust-src.
-      - run: rustup component add rust-src
       - run: meson setup build -Dextraer=enabled
       - run: meson compile -C build
       - run: meson test -C build --print-errorlogs
       - run: sha256sum UAPI.merged.json | tee SHA256SUMS
         working-directory: build
-      # El crate, empaquetado y verificado como lo hace crates.io (cargo publish --dry-run compila el paquete). Se arma
-      # fuera del repo: dentro, cargo listaría sus archivos con git y build/ está ignorado.
-      - name: empaquetar midland-uapi
-        run: |
-          cp -r build/midland-uapi/crate "$RUNNER_TEMP/midland-uapi"
-          cargo publish --dry-run --manifest-path "$RUNNER_TEMP/midland-uapi/Cargo.toml"
-          rm -rf "$RUNNER_TEMP/midland-uapi/target"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ir
@@ -98,48 +86,20 @@ jobs:
             build/UAPI.merged.json
             build/SHA256SUMS
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: crate
-          path: ${{ runner.temp }}/midland-uapi/
-          if-no-files-found: error
 
-  # Sólo con la aprobación del environment release: el crate en crates.io, y después el tag vX.Y.Z sobre el commit del
-  # push y la Release con el IR. El crate va primero: una versión publicada en crates.io no se puede volver a subir, y
-  # si la Release falla se reintenta sin tocar crates.io.
-  #
-  # crates.io, con Trusted Publishing (OIDC, rust-lang/crates-io-auth-action): un token temporal, sin tokens guardados.
-  # La primera publicación de un crate nuevo no puede usarlo (Trusted Publishing se configura sobre un crate que ya
-  # existe): para esa, el secreto CARGO_REGISTRY_TOKEN del environment release. Si el secreto existe se usa; si no, OIDC.
+  # Sólo con la aprobación del environment release: el tag vX.Y.Z sobre el commit del push y la Release con el IR.
   publicar:
     needs: [preparar, extraer]
     if: needs.preparar.outputs.publicar == 'true'
     runs-on: ubuntu-24.04
-    container: docker.io/library/rust:1.98.1-slim-trixie
     environment: release
     permissions:
       contents: write
-      id-token: write
-    env:
-      TOKEN_GUARDADO: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
-      - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gh ca-certificates >/dev/null
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ir
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: crate
-          path: midland-uapi
       - run: sha256sum -c SHA256SUMS
-      - id: oidc
-        if: env.TOKEN_GUARDADO == ''
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      # Ya se verificó en extraer (cargo publish --dry-run sobre estos mismos archivos): se sube sin recompilar.
-      - name: midland-uapi a crates.io
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ env.TOKEN_GUARDADO || steps.oidc.outputs.token }}
-        run: cargo publish --no-verify --manifest-path midland-uapi/Cargo.toml
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.preparar.outputs.version }}
