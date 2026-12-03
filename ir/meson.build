@@ -44,7 +44,7 @@ foreach l : fs.read('../rust-toolchain.toml').split('\n')
 endforeach
 subdir('src')
 
-# Los manifiestos: la base y una feature por manifiesto. Con -Dsmoke=true (el smoke del CI), la base es el manifiesto
+# Los manifiestos: la base y una feature por manifiesto. Con -Dsmoke=true (el smoke, en local), la base es el manifiesto
 # mínimo y la única feature es wayland, la más chica.
 if get_option('smoke')
   base = 'manifest/smoke.manifest'
