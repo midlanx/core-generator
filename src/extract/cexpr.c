@@ -544,7 +544,7 @@ cval_t cexpr_val(const expr_t *e)
 static const char *intern_op(cexpr_t *c, const char *s)
 {
 	static const char *const OPS[] = { "+",  "-",  "*",  "/",  "%", "<<", ">>", "&",  "|", "^",
-		                           "&&", "||", "==", "!=", "<", "<=", ">",  ">=", "~", "!" };
+	                                   "&&", "||", "==", "!=", "<", "<=", ">",  ">=", "~", "!" };
 	for (size_t i = 0; i < sizeof OPS / sizeof *OPS; i++)
 		if (strcmp(OPS[i], s) == 0)
 			return OPS[i];
@@ -614,7 +614,7 @@ static void expect(P *p, const char *s)
 static bool is_tkw(const char *s)
 {
 	static const char *const K[] = { "int",   "unsigned", "signed", "long",  "short", "char",
-		                         "_Bool", "void",     "struct", "union", "const", "volatile" };
+	                                 "_Bool", "void",     "struct", "union", "const", "volatile" };
 	for (size_t i = 0; i < sizeof K / sizeof *K; i++)
 		if (strcmp(K[i], s) == 0)
 			return true;

@@ -4,8 +4,9 @@
 # Son los jobs que tenía el .gitlab-ci.yml, pasados a GitHub Actions. El secret scanning lo hace GitHub (push
 # protection), sin job.
 #
-# Todos corren en la imagen de Rust 1.98.1 (rust-toolchain.toml) sobre Debian trixie, que trae LLVM 19: la versión
-# de clang-format y clang-tidy que vale es la del CI.
+# Todos corren en la imagen de Rust 1.98.1 (rust-toolchain.toml) sobre Debian trixie, con LLVM 23 de apt.llvm.org
+# (.github/actions/llvm): la misma versión mayor que en la máquina de William, así que clang-format, clang-tidy y el IR
+# dan lo mismo en local y en el CI.
 name: ci
 
 on:
@@ -51,7 +52,7 @@ jobs:
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/llvm19
+      - uses: ./.github/actions/llvm
       - run: meson setup build -Dextraer=disabled
       - run: ninja -C build clang-format-check
 
@@ -60,7 +61,7 @@ jobs:
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/llvm19
+      - uses: ./.github/actions/llvm
       - run: meson setup build -Dextraer=disabled
       - run: ninja -C build clang-tidy
 
@@ -75,7 +76,7 @@ jobs:
         suite: [extract-unit, extract-integracion]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/llvm19
+      - uses: ./.github/actions/llvm
       - run: meson setup build -Dextraer=disabled
       - run: meson test -C build --suite ${{ matrix.suite }} --print-errorlogs
       - if: always()
@@ -92,7 +93,7 @@ jobs:
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/llvm19
+      - uses: ./.github/actions/llvm
       - run: >-
           meson setup build-cov -Dextraer=disabled -Db_sanitize=none
           -Dc_args='-fprofile-instr-generate -fcoverage-mapping' -Dc_link_args=-fprofile-instr-generate
@@ -195,9 +196,9 @@ jobs:
         with:
           manifiestos: manifest/smoke.manifest manifest/features/wayland.manifest
       # kbuild pide make, flex, bison, bc, libelf y openssl; headers_install, rsync; LLVM=1, lld.
-      - uses: ./.github/actions/llvm19
+      - uses: ./.github/actions/llvm
         with:
-          extra: lld-19 make flex bison bc libelf-dev libssl-dev python3 rsync
+          extra: lld-23 make flex bison bc libelf-dev libssl-dev python3 rsync
       - run: meson setup build -Dextraer=enabled -Dsmoke=true
       - run: meson compile -C build
       - run: meson test -C build --print-errorlogs

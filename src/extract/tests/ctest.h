@@ -58,20 +58,20 @@ static const cmacro_t *mtab_find(void *ctx, const char *name)
 [[maybe_unused]] static void mtab_init(mtab_t *t, const mdef_t *d, size_t n)
 {
 	*t = (mtab_t){ .m = calloc(n + 1, sizeof *t->m),
-		       .p = calloc(n + 1, sizeof *t->p),
-		       .b = calloc(n + 1, sizeof *t->b),
-		       .n = n };
+	               .p = calloc(n + 1, sizeof *t->p),
+	               .b = calloc(n + 1, sizeof *t->b),
+	               .n = n };
 	for (size_t i = 0; i < n; i++) {
 		t->p[i] = tk(d[i].params ? d[i].params : "");
 		t->b[i] = tk(d[i].body);
 		t->m[i] = (cmacro_t){ .name = d[i].name,
-			              .funclike = d[i].params != nullptr,
-			              .avail = !d[i].unavailable,
-			              .variadic = d[i].variadic,
-			              .params = t->p[i].v,
-			              .nparams = t->p[i].n,
-			              .body = t->b[i].v,
-			              .nbody = t->b[i].n };
+		                      .funclike = d[i].params != nullptr,
+		                      .avail = !d[i].unavailable,
+		                      .variadic = d[i].variadic,
+		                      .params = t->p[i].v,
+		                      .nparams = t->p[i].n,
+		                      .body = t->b[i].v,
+		                      .nbody = t->b[i].n };
 	}
 	t->iface = (cmacros_t){ .ctx = t, .find = mtab_find };
 }
@@ -148,8 +148,8 @@ static cty_status_t t_tag(void *ctx, const char *tag, cty_t *out)
 }
 
 [[maybe_unused]] static const ctypes_t TEST_TYPES = { .has_typedef = t_has_typedef,
-	                                              .typedef_type = t_typedef,
-	                                              .tag_type = t_tag };
+                                                      .typedef_type = t_typedef,
+                                                      .tag_type = t_tag };
 
 /* ── Evaluar ── */
 

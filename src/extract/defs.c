@@ -263,19 +263,19 @@ static bool handle_ioctl(cexpr_t *c, const site_t *s, char *const *b, size_t nbo
 	/* Los que no tienen parámetros no pueden dejar nada sin plegar; los que sí, árbol. */
 	defs_t *d = s->d;
 	ioctl_t io = { .name = xstrdup(s->m->name),
-		       .hdr = s->hdr,
-		       .line = s->line,
-		       .macro = xstrdup(kind),
-		       .c = join_tokens(b, nbody),
-		       .dir = expr_dup(dir),
-		       .type = expr_dup(type),
-		       .nr = expr_dup(nr),
-		       .size = expr_dup(size),
-		       .has_arg = has_arg,
-		       .arg_c = arg_c,
-		       .arg_record = arg_record,
-		       .arg_size = arg_size,
-		       .tu = s->tu };
+	               .hdr = s->hdr,
+	               .line = s->line,
+	               .macro = xstrdup(kind),
+	               .c = join_tokens(b, nbody),
+	               .dir = expr_dup(dir),
+	               .type = expr_dup(type),
+	               .nr = expr_dup(nr),
+	               .size = expr_dup(size),
+	               .has_arg = has_arg,
+	               .arg_c = arg_c,
+	               .arg_record = arg_record,
+	               .arg_size = arg_size,
+	               .tu = s->tu };
 	size_t capp = 0;
 	for (size_t i = 0; i < s->m->nparams; i++) {
 		char *p = xstrdup(s->m->params[i]);

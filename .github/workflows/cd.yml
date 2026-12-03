@@ -5,8 +5,8 @@
 # espera la aprobación del environment `release`; con la aprobación crea el tag vX.Y.Z y la Release con el IR. Una
 # versión X.Y.Z-rc.N sale como pre-release. A mano (workflow_dispatch) extrae en cualquier rama, sin publicar.
 #
-# La extracción corre en la imagen de los jobs del CI (Debian trixie, LLVM 19): el IR publicado lo produce sólo el CI,
-# con libclang fijado.
+# La extracción corre en la imagen de los jobs del CI (Debian trixie, LLVM 23 de apt.llvm.org): el IR publicado lo
+# produce sólo el CI.
 name: cd
 
 on:
@@ -70,9 +70,9 @@ jobs:
         with:
           manifiestos: manifest/base.manifest manifest/features/*.manifest
       # kbuild pide make, flex, bison, bc, libelf y openssl; headers_install, rsync; LLVM=1, lld.
-      - uses: ./.github/actions/llvm19
+      - uses: ./.github/actions/llvm
         with:
-          extra: lld-19 make flex bison bc libelf-dev libssl-dev python3 rsync
+          extra: lld-23 make flex bison bc libelf-dev libssl-dev python3 rsync
       - run: meson setup build -Dextraer=enabled
       - run: meson compile -C build
       - run: meson test -C build --print-errorlogs

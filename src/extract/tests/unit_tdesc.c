@@ -95,24 +95,24 @@ int main(void)
 	   "records_add, records_find y records_at");
 	record_t *ex = records_at(ei);
 	*ex = (record_t){ .usr = ex->usr,
-		          .tag = xstrdup("ex"),
-		          .c = xstrdup("struct ex"),
-		          .size = -1,
-		          .align = -1,
-		          .header = xstrdup("ex.h"),
-		          .line = 9,
-		          .fields = calloc(1, sizeof(field_t)) };
+	                  .tag = xstrdup("ex"),
+	                  .c = xstrdup("struct ex"),
+	                  .size = -1,
+	                  .align = -1,
+	                  .header = xstrdup("ex.h"),
+	                  .line = 9,
+	                  .fields = calloc(1, sizeof(field_t)) };
 	record_t *u = records_at(ui);
 	*u = (record_t){ .usr = u->usr,
-		         .tag = xstrdup("anon_2"),
-		         .is_union = true,
-		         .anonymous = true,
-		         .size = 4,
-		         .align = 4,
-		         .uapi = true,
-		         .header = xstrdup("include/uapi/x.h"),
-		         .line = 3,
-		         .fields = calloc(1, sizeof(field_t)) };
+	                 .tag = xstrdup("anon_2"),
+	                 .is_union = true,
+	                 .anonymous = true,
+	                 .size = 4,
+	                 .align = 4,
+	                 .uapi = true,
+	                 .header = xstrdup("include/uapi/x.h"),
+	                 .line = 3,
+	                 .fields = calloc(1, sizeof(field_t)) };
 	tdesc_t *rec = tdesc_new(T_RECORD);
 	rec->size = -1;
 	rec->c = xstrdup("struct ex");
@@ -128,16 +128,16 @@ int main(void)
 	arr->sub = pe;
 	record_t *r = records_at(si);
 	*r = (record_t){ .usr = r->usr,
-		         .tag = xstrdup("s"),
-		         .c = xstrdup("struct s"),
-		         .packed = true,
-		         .size = 24,
-		         .align = 8,
-		         .uapi = true,
-		         .header = xstrdup("include/uapi/s.h"),
-		         .line = 1,
-		         .nfields = 3,
-		         .fields = calloc(3, sizeof(field_t)) };
+	                 .tag = xstrdup("s"),
+	                 .c = xstrdup("struct s"),
+	                 .packed = true,
+	                 .size = 24,
+	                 .align = 8,
+	                 .uapi = true,
+	                 .header = xstrdup("include/uapi/s.h"),
+	                 .line = 1,
+	                 .nfields = 3,
+	                 .fields = calloc(3, sizeof(field_t)) };
 	r->fields[0] = (field_t){ .name = xstrdup("a"), .offset_bits = 0, .bit_width = 3, .type = i32 };
 	r->fields[1] = (field_t){ .name = xstrdup("e"), .offset_bits = 64, .bit_width = -1, .type = arr };
 	r->fields[2] =
