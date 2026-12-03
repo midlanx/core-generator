@@ -115,8 +115,8 @@ jobs:
           name: cobertura
           path: build-cov/lcov.info
 
-  # La regla dura de Rust: ninguna libc, ni transitiva (deny.toml), en el workspace y en los paquetes de prueba de
-  # midland-uapi (que consumen el crate).
+  # La regla dura de Rust: ninguna libc, ni transitiva (deny.toml), en el workspace. Los paquetes de prueba de
+  # midland-uapi dependen del crate generado, que acá no existe: los revisa meson test en smoke-extraer.
   cargo-deny-sin-libc:
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
@@ -135,10 +135,7 @@ jobs:
           key: cargo-deny-0.22.2
       - if: steps.deny-cache.outputs.cache-hit != 'true'
         run: cargo install --locked cargo-deny@0.22.2
-      - run: |
-          for m in Cargo.toml midland-uapi/tests/hello/Cargo.toml midland-uapi/tests/disponible/Cargo.toml; do
-            cargo deny --manifest-path "$m" --config deny.toml check bans
-          done
+      - run: cargo deny --manifest-path Cargo.toml check bans
 
   # En el PR, sólo un aviso: no todo PR sube la versión. VERSION es X.Y.Z, o X.Y.Z-rc.N para un release candidate;
   # el aviso dice si su tag ya existe.
@@ -204,6 +201,14 @@ jobs:
           extra: lld-19 make flex bison bc libelf-dev libssl-dev python3 rsync
       # Las pruebas de midland-uapi compilan para el target propio con build-std: piden rust-src.
       - run: rustup component add rust-src
+      # cargo-deny, para que meson test corra `sin libc` en hello y disponible (con el crate generado).
+      - id: deny-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /usr/local/cargo/bin/cargo-deny
+          key: cargo-deny-0.22.2
+      - if: steps.deny-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-deny@0.22.2
       - run: meson setup build -Dextraer=enabled
       - run: meson compile -C build
       - run: meson test -C build --print-errorlogs
