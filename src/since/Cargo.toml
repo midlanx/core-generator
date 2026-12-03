@@ -1,0 +1,13 @@
+[package]
+name = "midland-ir-since"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Calcula desde qué versión del kernel existe cada ítem del IR (el campo `desde`)"
+
+[[bin]]
+name = "midland-ir-since"
+path = "main.rs"
+
+[dependencies]
+serde_json.workspace = true
