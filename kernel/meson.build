@@ -1,9 +1,9 @@
 # El kernel fijado configurado y compilado fuera del árbol (O=), sólo los .c que nombran los manifiestos: el
-# extractor los lee con las mismas banderas con que kbuild los compila. Todo lo hace kbuild (make) y sus scripts.
+# generador (src/extract) los lee con las mismas banderas con que kbuild los compila. Todo lo hace kbuild (make) y sus scripts.
 kernel_dir = meson.current_build_dir()
 kconfig = custom_target('kernel-config',
   output: '.config',
-  input: '../kernel.config',
+  input: 'kernel.config',
   command: [make, '-s', '-C', kernel, 'O=' + kernel_dir, 'LLVM=1', 'KCONFIG_ALLCONFIG=@INPUT@', 'allyesconfig'],
 )
 kernel_objs = custom_target('kernel-objs',

@@ -1,5 +1,5 @@
-# Lint del frontend (frontend/), con el clang-tidy del CI (Debian trixie, clang-tidy 19). Meson lo corre
-# solo (ninja clang-tidy) porque existe este archivo; .clang-tidy-include lo limita a frontend/.
+# Lint de src/extract (C23), con el clang-tidy del CI (Debian trixie, clang-tidy 19). Meson lo corre
+# solo (ninja clang-tidy) porque existe este archivo; .clang-tidy-include lo limita a src/extract/.
 #
 # Lo que se apaga, y por qué:
 # - clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: pide las funciones _s del Anexo K
@@ -27,4 +27,4 @@ Checks: >
   -bugprone-multi-level-implicit-pointer-conversion,
   cert-err33-c
 WarningsAsErrors: '*'
-HeaderFilterRegex: 'frontend/'
+HeaderFilterRegex: 'src/extract/'

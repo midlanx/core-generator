@@ -1,9 +1,12 @@
-# El workspace de Rust de core/generator: tools/, herramientas internas del generador (el merge de las features y la
-# comparación con clang). No es un crate publicado ni lo consume nadie: el contrato es la UAPI del kernel, no el IR.
-# Herramientas del host: compilan para el host, sin el target propio.
+# La parte del generador escrita en Rust: src/merge, que junta los IR de cada manifiesto en el IR que se publica.
+# Herramienta del host: compila para el host, sin el target propio.
+# La compila Meson (src/meson.build); no es un crate publicado.
 [workspace]
 resolver = "3"
-members = ["tools"]
+members = ["src/merge"]
+
+[workspace.dependencies]
+serde_json = "1"
 
 [profile.release]
 panic = "abort"

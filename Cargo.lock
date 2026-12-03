@@ -15,7 +15,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "midland-gen-tools"
+name = "midland-ir-merge"
 version = "0.0.0"
 dependencies = [
  "serde_json",
@@ -103,43 +103,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[patch.unused]]
-name = "midland-uapi"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "midland-swift-exec"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "midland-ui-rs"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "midland-kernel"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "midland-vk"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "midland-rt"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "midland-alloc"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "compositor"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "midland-input"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "midland-wayland"
-version = "0.0.0"

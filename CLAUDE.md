@@ -25,21 +25,24 @@ hacerlo asi"):
 Llegó desde core/uapi el 2026-12-02 con la historia de sus archivos (`git filter-repo`, desde INIT); los nombres
 nuevos se aplicaron a toda la historia (William: "mudar los nombres ya").
 
-- `frontend/`: C23 con libclang (antes `extractor/`). Lee los `.c` del kernel que nombran los manifiestos con las
-  banderas reales de kbuild y emite un IR por manifiesto. El binario es `midland-c-ir`. La lógica pura (evaluador de
-  macros, ioctls, modelo del análisis, manifiesto, tabla de syscalls, JSON) está en la biblioteca `frontend-puro`,
-  sin libclang; los adaptadores de libclang, en `frontend-adaptador`. Pruebas en `frontend/tests/`.
-- `ir/`: Rust. `midland-ir-merge` junta la base y las features en un solo IR, cada ítem con su `gate`;
-  `midland-ir-clang` es la comparación con clang (hoy arma el lado C y el lado Rust; pasa a ser IR contra clang).
+**Un solo generador, ordenado por dominio y no por lenguaje** (William, 2026-12-02: "me sirve mas ver por dominio que
+por lenguaje"). Un proyecto Meson en la raíz con C23 y Rust:
+
+- `src/extract/`: C23 con libclang (antes `frontend/`, y antes `extractor/`). Lee los `.c` del kernel que nombran los
+  manifiestos con las banderas reales de kbuild y emite un IR por manifiesto. El binario es `midland-c-ir`. La lógica
+  pura (evaluador de macros, ioctls, modelo del análisis, manifiesto, tabla de syscalls, JSON) está en la biblioteca
+  `extract-puro`, sin libclang; los adaptadores de libclang, en `extract-adaptador`. Pruebas en `src/extract/tests/`.
+- `src/merge/`: Rust. `midland-ir-merge` junta la base y las features en un solo IR (`UAPI.merged.json`, lo que se
+  publica), cada ítem con su `gate`.
 - `manifest/`: `base.manifest` y una feature por manifiesto en `features/` (audio, senales, wayland). **La
   disponibilidad por versión del kernel no es una tabla escrita a mano:** la calcula el generador, sólo para lo que
   piden los manifiestos, incremental por versión y por ítem (pendiente: va en el CD).
-- `kernel/` y `kernel.config`: kbuild (allyesconfig con `kernel.config` encima, fuera del árbol, `LLVM=1`).
+- `kernel/`: kbuild (`kernel/meson.build`) y `kernel/kernel.config` (allyesconfig con `kernel.config` encima, fuera
+  del árbol, `LLVM=1`).
 - `linux`: el submódulo del kernel fijado (`update = none`).
 - **Lo de Vulkan no está acá:** quedó en core/uapi, sin tocar (William: "vulkan aun no se toca queda roto").
 
-Pendiente: el contrato del IR (structs serde en `ir/` y el JSON Schema publicado con el IR), el CD que extrae, verifica
-contra clang y publica el IR en el Package Registry, y la disponibilidad calculada.
+Pendiente: la disponibilidad calculada.
 
 ## Comandos
 
@@ -47,15 +50,16 @@ contra clang y publica el IR en el Package Registry, y la disponibilidad calcula
 git submodule update --init --checkout --depth 1 linux   # el kernel fijado (el submódulo tiene update = none)
 CC=clang meson setup build                               # una vez
 meson compile -C build                                   # el IR: build/UAPI.merged.json
-meson test -C build --suite frontend-unit                # las pruebas unit del frontend (sin el kernel)
-meson test -C build --suite frontend-integracion         # libclang sobre C escrito en la prueba
+meson test -C build                                      # todas las pruebas
+meson test -C build --suite extract-unit                 # las pruebas unit de src/extract (sin el kernel)
+meson test -C build --suite extract-integracion          # libclang sobre C escrito en la prueba
 meson test -C build 'unit cexpr' --print-errorlogs       # una sola prueba (nombres: 'unit <x>', 'integracion libclang'…)
 ninja -C build clang-format-check                        # formato (clang-format; `clang-format` lo aplica)
 ninja -C build clang-tidy                                # lint (`clang-tidy-fix` aplica los arreglos)
-cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked   # ir/
+cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked   # src/merge
 ```
 
-Sin el kernel (`-Dextraer=disabled`) sólo se compilan el frontend, `ir/` y las pruebas: es lo que hace el CI. cargo
+Sin el kernel (`-Dextraer=disabled`) sólo se compilan src/extract, src/merge y las pruebas: es lo que hace el CI. cargo
 corre con `-C /` desde Meson, para no ver el `[patch]` del árbol `~/midland2`. El proyecto compila por omisión con
 `-Werror`, ASan y UBSan (`meson.build` de la raíz); la cobertura del CI usa otro builddir con `-Db_sanitize=none`.
 
@@ -77,9 +81,9 @@ structs/unions), `exclude` (patrón). **Una feature nueva** es `manifest/feature
 lista `features` del `meson.build` de la raíz. Los comentarios de los manifiestos todavía nombran `just uapi-ui`,
 `extractor/` y core/uapi: son de antes de la mudanza.
 
-En el frontend, lo que se pueda probar sin libclang va en `frontend-puro` con su prueba `unit_<x>.c` (TAP, sin
+En src/extract, lo que se pueda probar sin libclang va en `extract-puro` con su prueba `unit_<x>.c` (TAP, sin
 archivos ni procesos); los adaptadores sólo traducen cursores de libclang a esa parte pura y se prueban en
-`integ_libclang.c` con C escrito en memoria. Las pruebas nuevas se registran en `frontend/tests/meson.build`.
+`integ_libclang.c` con C escrito en memoria. Las pruebas nuevas se registran en `src/extract/tests/meson.build`.
 
 ## Cómo se trabaja el repo
 

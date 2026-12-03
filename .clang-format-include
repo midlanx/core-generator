@@ -1,2 +1,2 @@
-# clang-format (meson: ninja clang-format / clang-format-check) sólo sobre el frontend.
-frontend/**/*
+# clang-format (meson: ninja clang-format / clang-format-check) sólo sobre src/extract.
+src/extract/**/*
