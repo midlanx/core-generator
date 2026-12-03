@@ -7,7 +7,7 @@
 
 static const bool INTS[AN_MAX_PARAMS] = {};
 static const bool PTRS[AN_MAX_PARAMS] = { true, true, true, true, true, true, true, true,
-	                                  true, true, true, true, true, true, true, true };
+                                          true, true, true, true, true, true, true, true };
 
 static bool solve(an_model_t *m)
 {

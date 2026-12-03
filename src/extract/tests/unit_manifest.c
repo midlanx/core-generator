@@ -52,7 +52,7 @@ int main(void)
 	manifest_free(&m);
 
 	static const char *const VK[] = { "vk_header", "vk_struct",    "vk_typedef",     "vk_const",
-		                          "vk_pfn",    "vk_global_fn", "vk_instance_fn", "vk_device_fn" };
+	                                  "vk_pfn",    "vk_global_fn", "vk_instance_fn", "vk_device_fn" };
 	char text[256];
 	for (size_t i = 0; i < sizeof VK / sizeof *VK; i++) {
 		(void)snprintf(text, sizeof text, "vk_header a.h\n%s X\n", VK[i]);

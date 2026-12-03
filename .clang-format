@@ -1,7 +1,7 @@
 # Formato del código C de src/extract. Copia el estilo que ya tenía: tipo kernel (tabs de 8, llaves de
 # función en su línea, `if (x)` y su sentencia en dos líneas), pero con 120 columnas como el resto del repo
-# (rustfmt.toml). La versión de clang-format que vale es la del CI (Debian trixie, clang-format 19): otra versión
-# puede formatear distinto.
+# (rustfmt.toml). La versión de clang-format que vale es la del CI (LLVM 23, de apt.llvm.org), la misma versión mayor
+# que en local: otra versión mayor puede formatear distinto (la 19 alineaba distinto los inicializadores entre llaves).
 BasedOnStyle: LLVM
 UseTab: AlignWithSpaces
 IndentWidth: 8

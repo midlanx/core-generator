@@ -97,8 +97,10 @@ sin la historia de GitLab (William: "van sin historia. empiezan como están ahor
 
 **El CI** (`.github/workflows/ci.yml`) corre **sólo en los PR**: el ruleset de `main` exige la rama al día con `main`,
 así que el PR prueba exactamente lo que queda en `main` y el merge no lo repite. Sin el kernel (`-Dextraer=disabled`),
-salvo `smoke-extraer`. Corre en la imagen `rust:1.98.1-slim-trixie`, con LLVM 19 (`.github/actions/llvm19`): la
-versión de clang-format y clang-tidy que vale es la del CI. Jobs:
+salvo `smoke-extraer`. Corre en la imagen `rust:1.98.1-slim-trixie`, con **LLVM 23 de apt.llvm.org**
+(`.github/actions/llvm`; William, 2026-12-02: "usemos la 23"): la misma versión mayor que la máquina de William
+(Fedora, LLVM 23), así que clang-format, clang-tidy y el IR dan lo mismo en local y en el CI. apt.llvm.org guarda sólo
+el último build de la 23 (23.1.x): un arreglo nuevo entra solo. Jobs:
 - `merge-fmt-clippy-test`: `cargo fmt --check`, `cargo clippy -D warnings` y `cargo test` de src/merge;
 - `extract-formato` (clang-format-check), `extract-lint` (clang-tidy), `extract-pruebas` (las suites `extract-unit`
   y `extract-integracion`, con el JUnit como artifact) y `extract-cobertura` (llvm-cov: el reporte en el resumen
@@ -131,10 +133,14 @@ como pre-release (William: "el primer release es con v0.1.0-rc con release candi
 push a `main` cambia `VERSION`**: no en los PR ni en los merges que no la tocan. A mano (`workflow_dispatch`) extrae
 en cualquier rama y deja el IR como artifact, sin publicar.
 
-**El IR publicado lo produce sólo el CI** (LLVM 19 de Debian). Medido el 2026-12-02 contra el IR de Fedora con clang
-23: los valores, tamaños y offsets son idénticos; cambian `extractor.libclang`, cómo escribe clang el nombre (`c`) de 22
-campos de tipos anónimos y de un parámetro de `landlock_add_rule` (`const`), y `manifest.path`, que es relativo al
-builddir.
+**El IR publicado lo produce sólo el CI.** Medido el 2026-12-02: el IR del CI (LLVM 23.1.8, apt.llvm.org) y el de la
+máquina de William (LLVM 23.1.6, Fedora) son iguales salvo `extractor.libclang` y `manifest.path` (relativo al
+builddir). Con LLVM 19 en el CI, además cambiaba cómo escribe clang el nombre (`c`) de 22 campos de tipos anónimos y
+de un parámetro de `landlock_add_rule`: por eso el CI y local van con la misma versión mayor.
+
+**clang-tidy 23** trajo cuatro chequeos nuevos que quedan activos como avisos, sin frenar el CI, porque pueden ser
+pistas de comportamiento indefinido (William: "dejelos warnings no los quite"). El análisis de cada caso está en
+`.clang-tidy`; entre ellos hay un posible error real en `cval_norm` (`cexpr.c:21-23`: nada impide `size <= 0`).
 
 Los secretos los vigila el secret scanning de GitHub. Las actions van fijadas por SHA; Dependabot
 (`.github/dependabot.yml`) propone las actualizaciones de las actions y de Cargo.

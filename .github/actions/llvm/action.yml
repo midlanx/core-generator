@@ -1,0 +1,34 @@
+# LLVM 23, de apt.llvm.org (el repositorio oficial de LLVM para Debian trixie), con lo que pide src/extract: clang,
+# clang-format, clang-tidy, libclang, llvm-cov y llvm-profdata, más Meson y Ninja. Es la misma versión mayor que la de la
+# máquina de William (Fedora, LLVM 23): el formato, el lint y el IR salen iguales en local y en el CI (William,
+# 2026-12-02: "usemos la 23"). /usr/lib/llvm-23/bin trae todo sin sufijo y va primero en el PATH, y CC=clang queda para
+# el resto del job (sólo en los jobs que usan esta action). Corre dentro de la imagen rust:1.98.1-slim-trixie.
+#
+# apt.llvm.org guarda sólo el último build de cada versión mayor (23.1.x): un arreglo nuevo de la 23 entra solo.
+name: llvm
+description: LLVM 23 de apt.llvm.org, Meson y Ninja
+inputs:
+  extra:
+    description: paquetes de Debian adicionales
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        EXTRA: ${{ inputs.extra }}
+      run: |
+        apt-get update -qq >/dev/null
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl >/dev/null
+        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o /usr/share/keyrings/apt.llvm.org.asc
+        echo "deb [signed-by=/usr/share/keyrings/apt.llvm.org.asc] https://apt.llvm.org/trixie/ llvm-toolchain-trixie-23 main" \
+          > /etc/apt/sources.list.d/llvm-23.list
+        apt-get update -qq >/dev/null
+        # shellcheck disable=SC2086 # EXTRA es una lista de paquetes
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang-23 llvm-23 \
+          libclang-23-dev libclang-rt-23-dev clang-format-23 clang-tidy-23 meson ninja-build python3-pip \
+          $EXTRA >/dev/null
+        echo /usr/lib/llvm-23/bin >> "$GITHUB_PATH"
+        echo CC=clang >> "$GITHUB_ENV"
+        /usr/lib/llvm-23/bin/clang --version | head -1
