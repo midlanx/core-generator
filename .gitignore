@@ -1,0 +1,11 @@
+# Meson / Ninja
+build/
+builddir/
+build-*/
+# Rust
+target/
+**/*.rs.bk
+# Editores
+.cache/
+*.swp
+build-rs/

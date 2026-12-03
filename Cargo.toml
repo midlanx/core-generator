@@ -1,0 +1,9 @@
+# El workspace de Rust de core/generator: tools/, herramientas internas del generador (el merge de las features y la
+# comparación con clang). No es un crate publicado ni lo consume nadie: el contrato es la UAPI del kernel, no el IR.
+# Herramientas del host: compilan para el host, sin el target propio.
+[workspace]
+resolver = "3"
+members = ["tools"]
+
+[profile.release]
+panic = "abort"

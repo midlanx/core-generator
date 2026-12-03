@@ -1,0 +1,101 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+# midland2/core/generator
+
+**El generador de la UAPI de Midland.** Lee el kernel de Linux fijado con libclang y publica el **IR**: un JSON
+versionado con lo que piden los manifiestos (syscalls, ioctls, constantes y structs), cada ítem con la feature que lo
+pide (`gate`) y la versión del kernel desde la que existe.
+
+Lo decidió William el 2026-12-02 ("no veo descabellada la idea de que el generador sea un repo aparte.. vamos ha
+hacerlo asi"):
+- **Sólo se procesa lo que piden los manifiestos** ("LO QUE NO PIDE MIDLAND NO SE PROCESA"). El IR no es la UAPI
+  entera: es lo que necesita la plataforma.
+- **El kernel y los manifiestos viven acá**, porque deciden qué se extrae. Pedir algo nuevo del kernel es un MR a
+  este repo: se agrega al manifiesto base o al de una feature (audio, senales, wayland…).
+- **Los backends viven en repos aparte y no necesitan el kernel.** El primero es
+  [core/uapi](https://gitlab.com/midland2/core/uapi): IR → crate Rust `midland-uapi`, con `quote` y `prettyplease`.
+  Otro lenguaje (Swift, C23, Python) sería otro repo que consume el mismo IR.
+- **La disponibilidad por versión del kernel** (el @available) sale de acá, incremental: cuando sale una versión
+  nueva se procesa sólo esa, y cuando un manifiesto pide un ítem nuevo se calcula sólo ese ítem.
+
+## Qué hay
+
+Llegó desde core/uapi el 2026-12-02 con la historia de sus archivos (`git filter-repo`, desde INIT); los nombres
+nuevos se aplicaron a toda la historia (William: "mudar los nombres ya").
+
+- `frontend/`: C23 con libclang (antes `extractor/`). Lee los `.c` del kernel que nombran los manifiestos con las
+  banderas reales de kbuild y emite un IR por manifiesto. El binario es `midland-c-ir`. La lógica pura (evaluador de
+  macros, ioctls, modelo del análisis, manifiesto, tabla de syscalls, JSON) está en la biblioteca `frontend-puro`,
+  sin libclang; los adaptadores de libclang, en `frontend-adaptador`. Pruebas en `frontend/tests/`.
+- `ir/`: Rust. `midland-ir-merge` junta la base y las features en un solo IR, cada ítem con su `gate`;
+  `midland-ir-clang` es la comparación con clang (hoy arma el lado C y el lado Rust; pasa a ser IR contra clang).
+- `manifest/`: `base.manifest` y una feature por manifiesto en `features/` (audio, senales, wayland). **La
+  disponibilidad por versión del kernel no es una tabla escrita a mano:** la calcula el generador, sólo para lo que
+  piden los manifiestos, incremental por versión y por ítem (pendiente: va en el CD).
+- `kernel/` y `kernel.config`: kbuild (allyesconfig con `kernel.config` encima, fuera del árbol, `LLVM=1`).
+- `linux`: el submódulo del kernel fijado (`update = none`).
+- **Lo de Vulkan no está acá:** quedó en core/uapi, sin tocar (William: "vulkan aun no se toca queda roto").
+
+Pendiente: el contrato del IR (structs serde en `ir/` y el JSON Schema publicado con el IR), el CD que extrae, verifica
+contra clang y publica el IR en el Package Registry, y la disponibilidad calculada.
+
+## Comandos
+
+```bash
+git submodule update --init --checkout --depth 1 linux   # el kernel fijado (el submódulo tiene update = none)
+CC=clang meson setup build                               # una vez
+meson compile -C build                                   # el IR: build/UAPI.merged.json
+meson test -C build --suite frontend-unit                # las pruebas unit del frontend (sin el kernel)
+meson test -C build --suite frontend-integracion         # libclang sobre C escrito en la prueba
+meson test -C build 'unit cexpr' --print-errorlogs       # una sola prueba (nombres: 'unit <x>', 'integracion libclang'…)
+ninja -C build clang-format-check                        # formato (clang-format; `clang-format` lo aplica)
+ninja -C build clang-tidy                                # lint (`clang-tidy-fix` aplica los arreglos)
+cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked   # ir/
+```
+
+Sin el kernel (`-Dextraer=disabled`) sólo se compilan el frontend, `ir/` y las pruebas: es lo que hace el CI. cargo
+corre con `-C /` desde Meson, para no ver el `[patch]` del árbol `~/midland2`. El proyecto compila por omisión con
+`-Werror`, ASan y UBSan (`meson.build` de la raíz); la cobertura del CI usa otro builddir con `-Db_sanitize=none`.
+
+## Cómo fluye el IR
+
+El `meson.build` de la raíz arma la cadena completa (sólo con `extraer` activo):
+1. Lee las líneas `src`/`tu` de todos los manifiestos y le pide a kbuild (`kernel/meson.build`) que compile sólo esos
+   `.o`, fuera del árbol en `build/kernel`, para tener sus banderas reales en `compile_commands.json` y la tabla de
+   syscalls.
+2. `midland-c-ir` corre una vez por manifiesto (`build/UAPI.json`, `build/UAPI-<feature>.json`). Si falta un ancla, falla
+   con mensaje: nunca emite menos en silencio; las fuentes que no aportan nada quedan registradas en el IR.
+3. `midland-ir-merge` junta todo en `build/UAPI.merged.json`: la base primero y en su orden (`gate` vacío), después lo
+   de cada feature; si la base y una feature piden el mismo ítem, tiene que ser idéntico. Los tipos anónimos se
+   identifican por su estructura (`anon_<feature>_<n>` si la base no tiene uno igual). El schema es `midland-uapi/1`.
+
+Formato del manifiesto (una directiva por línea, `#` comenta): `src` (.c con syscalls), `syscall` (nombre o patrón con
+`*`), `tu` (.c que aporta las banderas para leer los headers), `header` (sus `#define` enteros, ioctls y
+structs/unions), `exclude` (patrón). **Una feature nueva** es `manifest/features/<x>.manifest` **más** agregarla a la
+lista `features` del `meson.build` de la raíz. Los comentarios de los manifiestos todavía nombran `just uapi-ui`,
+`extractor/` y core/uapi: son de antes de la mudanza.
+
+En el frontend, lo que se pueda probar sin libclang va en `frontend-puro` con su prueba `unit_<x>.c` (TAP, sin
+archivos ni procesos); los adaptadores sólo traducen cursores de libclang a esa parte pura y se prueban en
+`integ_libclang.c` con C escrito en memoria. Las pruebas nuevas se registran en `frontend/tests/meson.build`.
+
+## Cómo se trabaja el repo
+
+GitLab Flow, igual que el resto de midland2 ([platform/docs, docs/gitlab-flow.md](https://gitlab.com/midland2/platform/docs/-/blob/feat/poc/docs/gitlab-flow.md)):
+`main` protegida (nadie hace push; los Maintainers unen, sin force push), en modo PoC una sola rama `feat/poc` con
+un MR a `main`, releases por tag y GitLab Release. La versión tiene una sola fuente: `VERSION`.
+
+**El pipeline** (`.gitlab-ci.yml`), por ahora sólo CI: en cada commit y en cada MR, rápido y sin el kernel. Jobs:
+`frontend-formato` (clang-format 19, el del CI), `frontend-lint` (clang-tidy), `frontend-unit`,
+`frontend-integracion`, `frontend-cobertura`, `ir-fmt-clippy-test`, `cargo-deny-sin-libc`, `secret_detection` y
+`version` (aviso en el MR). Corre en
+el runner de midland2 (en la máquina de William, podman sin root); los runners compartidos están apagados.
+
+## Convenciones
+
+- Docs y commits en español, con el porqué; código e identificadores en inglés.
+- Los docs distinguen lo **medido** (con fuente o comando) de la **inferencia** (marcada como tal).
+- Nada entra sin test. Sin justfile: cada cosa con su herramienta (Meson, Cargo).
+- Nunca `git commit -a` ni `git add -A`: rutas explícitas. Nunca `push --force`.
