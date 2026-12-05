@@ -132,7 +132,8 @@ del PR, sin actions de terceros: la org permite sólo las de GitHub y las verifi
   su artifact: `.github/actions/crate` genera `src/gen/`, clippy del crate sin features, con cada una y con todas,
   `tests/hello`, `tests/hello` con `compile_fail_demo` que **tiene que fallar y sólo por E0382**, `tests/disponible`,
   `cargo deny` del crate y de `tests/`, la versión de `VERSION` y `cargo publish --dry-run`).
-- `version` (aviso, `continue-on-error`): `VERSION` con formato válido, y si su tag ya existe.
+- `version`: falla si `VERSION` no tiene formato válido. Que su tag ya exista es lo normal (un PR no sube la
+  versión; se sube sólo para publicar): eso sólo se informa, sin error ni aviso.
 
 **Sin smoke.** Antes, `smoke-extraer` extraía un manifiesto mínimo (`ir/manifest/smoke.manifest`, William: "el smoke
 test es el de CD y necesitamos algo mas simple") y el CD la extracción completa. William cuestionó que repitieran

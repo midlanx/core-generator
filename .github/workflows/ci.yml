@@ -237,12 +237,11 @@ jobs:
         with:
           ir: ir-out/UAPI.merged.json
 
-  # En el PR, sólo un aviso: no todo PR sube la versión. VERSION es X.Y.Z, o X.Y.Z-rc.N para un release candidate;
-  # el aviso dice si su tag ya existe.
+  # VERSION tiene que ser X.Y.Z o X.Y.Z-rc.N (si no, el CD no puede publicar): eso sí falla. Que su tag ya exista es
+  # lo normal: un PR no sube la versión, se sube sólo para publicar (William, 2026-12-04). Eso sólo se informa.
   version:
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
-    continue-on-error: true
     steps:
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -255,7 +254,7 @@ jobs:
           ultimo=$(git tag -l 'v[0-9]*' | sort -V | tail -1 || true)
           echo "último tag: ${ultimo:-ninguno}"
           if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
-            echo "::error::v$v ya existe: para publicar una versión nueva (el IR y el crate), subí VERSION en este PR."; exit 1
+            echo "VERSION es v$v, que ya tiene tag: este PR no publica nada."
           else
-            echo "::notice::VERSION es v$v, sin tag todavía."
+            echo "::notice::VERSION es v$v, sin tag todavía: al unir este PR, el CD la publica."
           fi
