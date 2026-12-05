@@ -1,0 +1,144 @@
+name: ir
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: tag de una Release cuyo IR se usa tal cual (el CD, cuando la Release de VERSION ya existe)
+        type: string
+        default: ""
+    outputs:
+      hash:
+        description: el sha256 de las entradas del IR (UAPI.inputs)
+        value: ${{ jobs.extraer.outputs.hash }}
+      origen:
+        description: de dónde salió el IR (cache, release, release-de-la-version o extraido)
+        value: ${{ jobs.extraer.outputs.origen }}
+  push:
+    branches: [main]
+    paths:
+      - ir/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/workflows/ir.yml
+      - .github/actions/llvm/**
+      - .github/actions/kernel-sparse/**
+      - .github/scripts/ir-de-release.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  extraer:
+    runs-on: ubuntu-24.04
+    container: docker.io/library/rust:1.98.1-slim-trixie
+    timeout-minutes: 40
+    outputs:
+      hash: ${{ steps.hash.outputs.hash }}
+      origen: ${{ steps.origen.outputs.origen }}
+    steps:
+      - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates curl jq zstd >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: git config --global --add safe.directory '*'
+
+      - id: llvm
+        uses: ./.github/actions/llvm
+        with:
+          instalar: "false"
+
+      - id: hash
+        env:
+          LLVM: ${{ steps.llvm.outputs.version }}
+          ARCHIVOS: ${{ hashFiles('ir/**', '!ir/linux/**', '!ir/build*/**', '!**/*.md', '!**/docs/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+        run: |
+          [[ -n "$ARCHIVOS" ]] || { echo "::error::hashFiles no encontró los archivos del IR"; exit 1; }
+          kernel=$(git rev-parse HEAD:ir/linux)
+          rutas=$(git ls-files -- ir Cargo.toml Cargo.lock rust-toolchain.toml ':!:ir/linux' ':!:*.md' ':!:**/docs/**' | sha256sum | cut -d' ' -f1)
+          mkdir -p ir-hash
+          printf 'llvm %s\nkernel %s\nrutas %s\narchivos %s\n' "$LLVM" "$kernel" "$rutas" "$ARCHIVOS" > ir-hash/UAPI.inputs
+          h=$(sha256sum < ir-hash/UAPI.inputs | cut -d' ' -f1)
+          echo "hash=$h" >> "$GITHUB_OUTPUT"
+          echo "entradas del IR: $h"
+          cat ir-hash/UAPI.inputs
+          { echo "### Las entradas del IR: \`$h\`"; echo '```'; cat ir-hash/UAPI.inputs; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - id: release-de-la-version
+        if: inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+        run: .github/scripts/ir-de-release.sh --tag "$TAG" ir-out
+
+      - id: cache
+        if: inputs.release == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ir-out
+          key: ir-${{ steps.hash.outputs.hash }}
+
+      - id: release
+        if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HASH: ${{ steps.hash.outputs.hash }}
+        run: |
+          if .github/scripts/ir-de-release.sh --hash "$HASH" ir-out; then
+            echo "hay=true" >> "$GITHUB_OUTPUT"
+          else
+            rc=$?; [[ $rc -eq 3 ]] || exit $rc
+            echo "hay=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true' && steps.release.outputs.hay != 'true'
+        timeout-minutes: 25
+        uses: ./.github/actions/kernel-sparse
+        with:
+          manifiestos: ir/manifest/base.manifest ir/manifest/features/*.manifest
+      - if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true' && steps.release.outputs.hay != 'true'
+        uses: ./.github/actions/llvm
+        with:
+          extra: lld-23 make flex bison bc libelf-dev libssl-dev python3 rsync
+          version: ${{ steps.llvm.outputs.version }}
+      - id: extraer
+        if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true' && steps.release.outputs.hay != 'true'
+        run: |
+          ir/extraer.sh
+          mkdir -p ir-out
+          cp ir/build/UAPI.merged.json ir-out/
+
+      - if: steps.release.outputs.hay == 'true' || steps.extraer.conclusion == 'success'
+        run: cp ir-hash/UAPI.inputs ir-out/UAPI.inputs
+      - if: steps.release.outputs.hay == 'true' || steps.extraer.conclusion == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ir-out
+          key: ir-${{ steps.hash.outputs.hash }}
+
+      - id: origen
+        env:
+          HASH: ${{ steps.hash.outputs.hash }}
+          RELEASE: ${{ inputs.release }}
+          CACHE: ${{ steps.cache.outputs.cache-hit }}
+          DE_RELEASE: ${{ steps.release.outputs.hay }}
+        run: |
+          if [[ -n "$RELEASE" ]]; then o=release-de-la-version
+          elif [[ "$CACHE" == true ]]; then o=cache
+          elif [[ "$DE_RELEASE" == true ]]; then o=release
+          else o=extraido; fi
+          echo "origen=$o" >> "$GITHUB_OUTPUT"
+          if [[ -z "$RELEASE" ]]; then cmp ir-hash/UAPI.inputs ir-out/UAPI.inputs; fi
+          ir=$(sha256sum < ir-out/UAPI.merged.json | cut -d' ' -f1)
+          echo "::notice::IR $ir, de: $o (entradas $HASH)"
+          { echo "### El IR: \`$ir\`"; echo "De: **$o**."; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ir
+          path: ir-out/
+          if-no-files-found: error

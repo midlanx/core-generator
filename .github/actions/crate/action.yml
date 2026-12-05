@@ -1,0 +1,102 @@
+name: crate
+description: Genera uapi/midland-uapi/src/gen/ desde el IR, prueba el crate y le pone la versión de VERSION
+inputs:
+  ir:
+    description: el IR (UAPI.merged.json), con la ruta desde la raíz del repo
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: rust-src y clippy
+      shell: bash
+      run: rustup component add rust-src clippy
+
+    - name: las entradas del crate
+      shell: bash
+      env:
+        IR: ${{ inputs.ir }}
+        ARCHIVOS: ${{ hashFiles('uapi/**', '!uapi/midland-uapi/src/gen/**', '!**/target/**', '!**/*.md', '!**/docs/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+      run: |
+        [[ -n "$ARCHIVOS" ]] || { echo "::error::hashFiles no encontró los archivos de uapi/"; exit 1; }
+        ir=$(sha256sum <"$IR" | cut -d' ' -f1)
+        rutas=$(git ls-files -- uapi Cargo.toml Cargo.lock rust-toolchain.toml ':!:*.md' ':!:**/docs/**' | sha256sum | cut -d' ' -f1)
+        mkdir -p uapi-out
+        printf 'ir %s\nrutas %s\narchivos %s\n' "$ir" "$rutas" "$ARCHIVOS" > uapi-out/midland-uapi.inputs
+        h=$(sha256sum <uapi-out/midland-uapi.inputs | cut -d' ' -f1)
+        echo "entradas del crate: $h"
+        cat uapi-out/midland-uapi.inputs
+        { echo "### El crate: entradas \`$h\`"; echo '```'; cat uapi-out/midland-uapi.inputs; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: generar uapi/midland-uapi/src/gen/
+      shell: bash
+      env:
+        IR: ${{ inputs.ir }}
+      run: |
+        ir=$(realpath "$IR")
+        echo "IR: sha256 $(sha256sum <"$ir" | cut -d' ' -f1)"
+        (cd uapi && cargo run --release --locked --bin midland-uapi-rust -- "$ir" midland-uapi)
+
+    - name: clippy del crate (sin features, cada una, todas)
+      shell: bash
+      working-directory: uapi/midland-uapi
+      run: |
+        cargo clippy --all-targets --locked -- -D warnings
+        features=$(sed -n '/^\[features\]/,/^\[/{s/^\([A-Za-z0-9_-]*\) *=.*/\1/p}' Cargo.toml)
+        [[ -n "$features" ]] || { echo "::error::no leí ninguna feature de uapi/midland-uapi/Cargo.toml"; exit 1; }
+        for f in $features; do
+          echo "--- feature $f"
+          cargo clippy --all-targets --locked --no-default-features --features "$f" -- -D warnings
+        done
+        cargo clippy --all-targets --locked --all-features -- -D warnings
+
+    - name: tests/hello
+      shell: bash
+      working-directory: uapi/tests/hello
+      env:
+        RUSTC_BOOTSTRAP: "1"
+      run: cargo run --release --locked
+
+    - name: tests/hello con compile_fail_demo (tiene que fallar con E0382)
+      shell: bash
+      working-directory: uapi/tests/hello
+      env:
+        RUSTC_BOOTSTRAP: "1"
+        CARGO_TERM_COLOR: never
+      run: |
+        log=$(mktemp)
+        if cargo build --release --locked --features compile_fail_demo >"$log" 2>&1; then
+          cat "$log"; echo "::error::compile_fail_demo compiló: tenía que fallar con E0382"; exit 1
+        fi
+        cat "$log"
+        codigos=$(grep -oE '^error\[E[0-9]+\]' "$log" | sort -u | tr '\n' ' ')
+        otros=$(grep -E '^error' "$log" | grep -vE '^error\[E0382\]|^error: could not compile' || true)
+        if [[ "$codigos" != "error[E0382] " || -n "$otros" ]]; then
+          echo "::error::compile_fail_demo falló, pero no sólo por E0382: códigos '${codigos}', otros errores: ${otros}"; exit 1
+        fi
+        echo "compile_fail_demo falló con E0382, como tiene que ser"
+
+    - name: tests/disponible
+      shell: bash
+      working-directory: uapi/tests/disponible
+      env:
+        RUSTC_BOOTSTRAP: "1"
+      run: cargo run --release --locked
+
+    - uses: ./.github/actions/cargo-deny
+
+    - name: cargo deny del crate y de tests/
+      shell: bash
+      run: |
+        for m in uapi/midland-uapi/Cargo.toml uapi/tests/hello/Cargo.toml uapi/tests/disponible/Cargo.toml; do
+          echo "--- $m"
+          cargo deny --manifest-path "$m" check bans
+        done
+
+    - name: la versión de VERSION
+      shell: bash
+      run: uapi/set-version.sh
+
+    - name: cargo publish --dry-run
+      shell: bash
+      working-directory: uapi/midland-uapi
+      run: cargo publish --dry-run --locked --allow-dirty

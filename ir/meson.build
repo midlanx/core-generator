@@ -1,9 +1,11 @@
-# core-generator: lee el kernel fijado (el submódulo linux) según los manifiestos (manifest/) y emite el IR, que
-# consumen los backends (el primero, core-uapi: el crate midland-uapi). Sólo se procesa lo que piden los manifiestos.
+# El generador del IR (ir/ de core-generator): lee el kernel fijado (el submódulo ir/linux) según los manifiestos
+# (manifest/) y emite el IR, que consume el generador de la UAPI (../uapi: el crate midland-uapi). Sólo se procesa lo
+# que piden los manifiestos. El proyecto Meson es ir/; la versión (../VERSION), el toolchain de Rust
+# (../rust-toolchain.toml) y el workspace de Cargo (../Cargo.toml) son de la raíz del repo, compartidos con uapi/.
 #
-#   git submodule update --init --checkout --depth 1 linux   # el kernel fijado
-#   CC=clang meson setup build && meson compile -C build     # el IR: build/UAPI.merged.json
-#   meson test -C build                                      # las pruebas
+#   git submodule update --init --checkout --depth 1 ir/linux   # el kernel fijado (desde la raíz del repo)
+#   cd ir && CC=clang meson setup build && meson compile -C build   # el IR: ir/build/UAPI.merged.json
+#   meson test -C build                                         # las pruebas
 #
 # El generador, por dominio (src/):
 #   src/extract  C23 con libclang: lee el kernel y emite un IR por manifiesto (midland-c-ir);
@@ -11,7 +13,7 @@
 #   src/since    Rust: le agrega a cada ítem desde qué versión del kernel existe (midland-ir-since).
 # Lo del kernel (kbuild y kernel.config) está en kernel/. Cada paso corre la herramienta propia: make, cargo y clang.
 project('midland-generator', 'c',
-  version: files('VERSION'),
+  version: files('../VERSION'),
   meson_version: '>= 1.4',
   default_options: [
     'c_std=c23',
@@ -27,22 +29,22 @@ fs = import('fs')
 kernel = meson.project_source_root() / 'linux'
 hay_kernel = fs.is_file(kernel / 'Makefile')
 extraer = get_option('extraer').require(hay_kernel,
-  error_message: 'falta el kernel fijado en linux/: git submodule update --init --checkout --depth 1 linux').allowed()
+  error_message: 'falta el kernel fijado en ir/linux/: git submodule update --init --checkout --depth 1 ir/linux').allowed()
 # La disponibilidad (`desde`) sólo tiene sentido sobre un IR extraído; con auto, va siempre que se extrae.
 disponibilidad = get_option('disponibilidad').require(extraer,
   error_message: 'la disponibilidad se calcula sobre el IR extraído: falta -Dextraer').allowed()
 
 # El código del generador (src/meson.build): src/extract (C23), src/merge y src/since (Rust). Da `extract`, `merge` y
-# `since`. cargo usa el toolchain fijado de rust-toolchain.toml.
+# `since`. cargo usa el toolchain fijado de rust-toolchain.toml (el de la raíz del repo).
 toolchain = ''
-foreach l : fs.read('rust-toolchain.toml').split('\n')
+foreach l : fs.read('../rust-toolchain.toml').split('\n')
   if l.startswith('channel')
     toolchain = l.split('"')[1]
   endif
 endforeach
 subdir('src')
 
-# Los manifiestos: la base y una feature por manifiesto. Con -Dsmoke=true (el smoke del CI), la base es el manifiesto
+# Los manifiestos: la base y una feature por manifiesto. Con -Dsmoke=true (el smoke, en local), la base es el manifiesto
 # mínimo y la única feature es wayland, la más chica.
 if get_option('smoke')
   base = 'manifest/smoke.manifest'

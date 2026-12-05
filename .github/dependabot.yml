@@ -1,4 +1,3 @@
-# Las actions van fijadas por SHA; Dependabot propone el PR cuando sale una versión nueva. Lo mismo para Cargo.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -6,6 +5,6 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: cargo
-    directory: /
+    directories: ["/", "/uapi/midland-uapi", "/uapi/tests/hello", "/uapi/tests/disponible"]
     schedule:
       interval: weekly

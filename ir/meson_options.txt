@@ -5,6 +5,7 @@ option('extraer', type: 'feature', value: 'auto', description: 'extraer del kern
 # que se extrae. enabled: lo que usa el CD (el IR publicado lo trae siempre). disabled: el IR sin `desde`, sin red.
 option('disponibilidad', type: 'feature', value: 'auto',
   description: 'calcular desde qué versión del kernel existe cada ítem (necesita red)')
-# El smoke del CI: extrae sólo manifest/smoke.manifest (cuatro syscalls) como base, con la feature wayland, para probar
-# la cadena de punta a punta en poco tiempo. El IR que se publica nunca sale con esto.
-option('smoke', type: 'boolean', value: false, description: 'extraer sólo el manifiesto del smoke (CI)')
+# El smoke: extrae sólo manifest/smoke.manifest (cuatro syscalls) como base, con la feature wayland, para probar la
+# cadena de punta a punta en poco tiempo en local. El CI ya no lo usa: extrae todo (extraer.sh), y sólo cuando cambian
+# las entradas del IR. El IR que se publica nunca sale con esto.
+option('smoke', type: 'boolean', value: false, description: 'extraer sólo el manifiesto del smoke (local)')

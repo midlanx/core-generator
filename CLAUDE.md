@@ -2,138 +2,105 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-# midland2/core/generator
+# midlanx/core-generator
 
-**El generador de la UAPI de Midland.** Lee el kernel de Linux fijado con libclang y publica el **IR**: un JSON
-versionado con lo que piden los manifiestos (syscalls, ioctls, constantes y structs), cada ítem con la feature que lo
-pide (`gate`) y la versión del kernel desde la que existe.
+**La UAPI de Linux para Midland, en un pipeline de dos generadores.** Lo decidió William el 2026-12-03: hay dos
+generadores en un repo, y son pasos del mismo pipeline, con **una sola versión**:
 
-Lo decidió William el 2026-12-02 ("no veo descabellada la idea de que el generador sea un repo aparte.. vamos ha
-hacerlo asi"):
-- **Sólo se procesa lo que piden los manifiestos** ("LO QUE NO PIDE MIDLAND NO SE PROCESA"). El IR no es la UAPI
-  entera: es lo que necesita la plataforma.
-- **El kernel y los manifiestos viven acá**, porque deciden qué se extrae. Pedir algo nuevo del kernel es un MR a
-  este repo: se agrega al manifiesto base o al de una feature (audio, senales, wayland…).
-- **Los backends viven en repos aparte y no necesitan el kernel.** El primero es
-  [core-uapi](https://github.com/midlanx/core-uapi): IR → crate Rust `midland-uapi`, con `quote` y `prettyplease`.
-  Otro lenguaje (Swift, C23, Python) sería otro repo que consume el mismo IR.
-- **La disponibilidad por versión del kernel** (el @available) sale de acá, incremental: cuando sale una versión
-  nueva se procesa sólo esa, y cuando un manifiesto pide un ítem nuevo se calcula sólo ese ítem. Cómo quedó
-  (`src/since`, 2026-12-03): lo incremental es la bajada (el clon de la historia guarda lo que ya bajó; una versión
-  nueva baja sólo su commit y sus blobs nuevos); el cálculo se rehace entero, porque con la historia ya bajada todos
-  los ítems tardan 1,9 s (medido): una caché por ítem no ahorraría nada que se note.
+1. **`ir/`, el generador del IR** (`ir/CLAUDE.md`): el kernel fijado (`ir/linux`) y los manifiestos
+   (`ir/manifest`) → `UAPI.merged.json`, el IR, con la disponibilidad (`desde`) de cada ítem. C23 con libclang
+   (`ir/src/extract`) y Rust (`ir/src/merge`, `ir/src/since`), con Meson (el proyecto es `ir/`).
+2. **`uapi/`, el generador de la UAPI** (`uapi/CLAUDE.md`): el IR → el crate `midland-uapi` (`uapi/midland-uapi`), que
+   se publica en crates.io. Rust (`quote`, `syn`, `prettyplease`). No lee el kernel: sólo el IR.
 
-## Qué hay
+Antes eran dos repos: core-generator (el IR, en su raíz) y core-uapi (el crate). El 2026-12-03 lo de core-generator
+pasó a `ir/` con `git mv` (la historia de cada archivo sigue) y core-uapi entró tal cual a `uapi/` (desde su rama
+`refactor/crate-real`, 9b0998d). El interior de cada uno no se reestructuró.
 
-Llegó desde core/uapi el 2026-12-02 con la historia de sus archivos (`git filter-repo`, desde INIT); los nombres
-nuevos se aplicaron a toda la historia (William: "mudar los nombres ya").
+## Qué hay en la raíz, y por qué
 
-**Un solo generador, ordenado por dominio y no por lenguaje** (William, 2026-12-02: "me sirve mas ver por dominio que
-por lenguaje"). Un proyecto Meson en la raíz con C23 y Rust:
+Lo que es de todo el repo, una sola vez:
+- `VERSION`: la única fuente de la versión, `X.Y.Z` o `X.Y.Z-rc.N` (ver abajo).
+- `Cargo.toml` y `Cargo.lock`: el workspace de Rust de los dos generadores (`ir/src/merge`, `ir/src/since` y `uapi`),
+  porque son varios paquetes y comparten dependencias. El crate `uapi/midland-uapi` y `uapi/tests/{hello,disponible}`
+  quedan fuera (cada uno con un `[workspace]` vacío): el crate no compila hasta que se genera, y las pruebas compilan
+  para el target propio. Meson compila de ahí sólo merge y since (`-p`).
+- `rust-toolchain.toml` (1.98.1 con rust-src): rustup lo busca hacia arriba, así que vale en todo el repo, incluidos
+  `uapi/midland-uapi` y `uapi/tests/*`; Meson lo lee para el toolchain de cargo. `rustfmt.toml` y `deny.toml` (ninguna
+  libc, ni transitiva): de los dos generadores y del crate. Eran iguales en los dos repos.
+- `README.md`, `CLAUDE.md`, `LICENSE` (MPL-2.0, igual en los dos repos), `docs/` (los PoC, iguales en los dos repos),
+  `.gitignore` (lo común; `uapi/.gitignore` suma `src/gen/`), `.gitmodules` (el submódulo en `ir/linux`) y `.github/`.
 
-- `src/extract/`: C23 con libclang (antes `frontend/`, y antes `extractor/`). Lee los `.c` del kernel que nombran los
-  manifiestos con las banderas reales de kbuild y emite un IR por manifiesto. El binario es `midland-c-ir`. La lógica
-  pura (evaluador de macros, ioctls, modelo del análisis, manifiesto, tabla de syscalls, JSON) está en la biblioteca
-  `extract-puro`, sin libclang; los adaptadores de libclang, en `extract-adaptador`. Pruebas en `src/extract/tests/`.
-- `src/merge/`: Rust. `midland-ir-merge` junta la base y las features en un solo IR, cada ítem con su `gate`.
-- `src/since/`: Rust. `midland-ir-since` le agrega al IR juntado desde qué versión del kernel existe cada syscall,
-  constante e ioctl (`desde`): es `UAPI.merged.json`, lo que se publica. La parte pura (versiones y tags, la tabla de
-  syscalls, las definiciones de un header como texto, el método, el IR) se prueba sin red ni kernel; el adaptador de
-  git (`git.rs`), con un repo local (`file://`) en la prueba de punta a punta de `main.rs`.
-- `manifest/`: `base.manifest` y una feature por manifiesto en `features/` (audio, senales, wayland). **La
-  disponibilidad por versión del kernel no es una tabla escrita a mano:** la calcula src/since, sólo para lo que
-  piden los manifiestos (lo que está en el IR). Reemplaza a `disponibilidad.tsv` de core-uapi.
-- `kernel/`: kbuild (`kernel/meson.build`) y `kernel/kernel.config` (allyesconfig con `kernel.config` encima, fuera
-  del árbol, `LLVM=1`).
-- `linux`: el submódulo del kernel fijado (`update = none`).
-- **Lo de Vulkan no está acá:** quedó en core/uapi, sin tocar (William: "vulkan aun no se toca queda roto").
+En `ir/` y no en la raíz: `.clang-format`, `.clang-tidy` y sus `-include` (Meson los busca en la raíz del proyecto, que
+es `ir/`, y sólo hay C ahí), `meson.build` y `meson_options.txt`.
 
-## Comandos
+## El pipeline
 
-```bash
-git submodule update --init --checkout --depth 1 linux   # el kernel fijado (el submódulo tiene update = none)
-CC=clang meson setup build                               # una vez
-meson compile -C build                                   # el IR: build/UAPI.merged.json
-meson test -C build                                      # todas las pruebas
-meson test -C build --suite extract-unit                 # las pruebas unit de src/extract (sin el kernel)
-meson test -C build --suite extract-integracion          # libclang sobre C escrito en la prueba
-meson test -C build 'unit cexpr' --print-errorlogs       # una sola prueba (nombres: 'unit <x>', 'integracion libclang'…)
-ninja -C build clang-format-check                        # formato (clang-format; `clang-format` lo aplica)
-ninja -C build clang-tidy                                # lint (`clang-tidy-fix` aplica los arreglos)
-cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked   # src/merge, src/since
-CC=clang meson setup build -Ddisponibilidad=disabled     # el IR sin `desde`, sin red
+```
+ir/linux + ir/manifest ──ir/extraer.sh──> UAPI.merged.json ──uapi (midland-uapi-rust)──> uapi/midland-uapi/src/gen/
+                                          (+ UAPI.inputs)                                  └─ cargo package ─> .crate
 ```
 
-Sin el kernel (`-Dextraer=disabled`) sólo se compilan src/extract, src/merge, src/since y las pruebas: es lo que hace
-el CI. Con el kernel, la disponibilidad (`-Ddisponibilidad`, auto: siempre que se extrae) pide red: baja la historia
-del kernel del espejo de GitHub a `build/linux-historia` (ver abajo). cargo
-corre con `-C /` desde Meson, para no ver el `[patch]` del árbol `~/midland2`. El proyecto compila por omisión con
-`-Werror`, ASan y UBSan (`meson.build` de la raíz); la cobertura del CI usa otro builddir con `-Db_sanitize=none`.
+```bash
+git submodule update --init --checkout --depth 1 ir/linux     # el kernel fijado (update = none)
+CC=clang ir/extraer.sh                                         # el IR: ir/build/UAPI.merged.json (todo, con `desde`)
+(cd uapi && cargo run --release --locked -- ../ir/build/UAPI.merged.json midland-uapi)   # el crate
+cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked   # los dos generadores
+```
 
-## Cómo fluye el IR
+El resto de los comandos, en `ir/CLAUDE.md` y `uapi/CLAUDE.md`.
 
-El `meson.build` de la raíz arma la cadena completa (sólo con `extraer` activo):
-1. Lee las líneas `src`/`tu` de todos los manifiestos y le pide a kbuild (`kernel/meson.build`) que compile sólo esos
-   `.o`, fuera del árbol en `build/kernel`, para tener sus banderas reales en `compile_commands.json` y la tabla de
-   syscalls.
-2. `midland-c-ir` corre una vez por manifiesto (`build/UAPI.json`, `build/UAPI-<feature>.json`). Si falta un ancla, falla
-   con mensaje: nunca emite menos en silencio; las fuentes que no aportan nada quedan registradas en el IR.
-3. `midland-ir-merge` junta todo en `build/UAPI.sin-desde.json`: la base primero y en su orden (`gate` vacío), después
-   lo de cada feature; si la base y una feature piden el mismo ítem, tiene que ser idéntico. Los tipos anónimos se
-   identifican por su estructura (`anon_<feature>_<n>` si la base no tiene uno igual). El schema es `midland-uapi/1`.
-4. `midland-ir-since` le agrega la disponibilidad y escribe `build/UAPI.merged.json`, lo que se publica. Con
-   `-Ddisponibilidad=disabled` no corre y el paso 3 escribe directo `build/UAPI.merged.json`, sin `desde`.
+## La versión: una sola, `VERSION`
 
-**La disponibilidad en el IR** (el contrato que leen los backends; agregarla no cambió el schema: son campos nuevos):
-- `desde` en cada objeto de `syscalls`, `constants` e `ioctls` que entró al kernel **después del piso**: un string
-  `"MAYOR.MENOR"` (`"4.3"`, `"6.13"`), la primera versión de Linux que lo tiene. Se compara por número (4.9 < 4.10),
-  no como texto. **Sin `desde`, el ítem ya estaba en el piso**: Midland soporta Linux desde la v4.0 (William,
-  2026-12-02). Si el ítem es nuevo en el kernel fijado (un -rc), `desde` es la versión del fijado (hoy `"7.2"`).
-- `disponibilidad` en la raíz: `{"piso": "4.0", "versiones": ["4.0", "4.1", …, "7.1", "7.2"]}`, las versiones que se
-  leyeron (los releases del piso al fijado, y el fijado al final). Todo `desde` es una de ellas.
-- Los tipos (`types`) no llevan `desde`: un struct puede crecer entre versiones (clone_args, sched_attr) y un
-  `desde` no diría qué tamaño entiende cada kernel.
-- Para una syscall con `desde`, el `sondeo` (del manifiesto) es cómo probarla en tiempo de ejecución. src/since avisa
-  (sin fallar) de las syscalls con `desde` y sin `sondeo`: hoy `mlock2` (4.4), `pkey_free` (4.9) y
-  `landlock_add_rule` (5.13).
+William eligió la opción B: una sola fuente, `VERSION`. El IR la lleva como versión del proyecto Meson
+(`files('../VERSION')`). El `Cargo.toml` del crate queda **siempre en `version = "0.0.0"`** en el repo, con un
+comentario que lo dice; `uapi/set-version.sh` le escribe la de `VERSION` **después de las pruebas y antes de
+empaquetar** (el CD, y el CI para el `cargo publish --dry-run`), rehace con cargo el `Cargo.lock` del crate y verifica
+con `cargo metadata` que el paquete quedó con esa versión. Con 0.0.0 en el repo, los `Cargo.lock` de
+`uapi/tests/hello` y `uapi/tests/disponible` (que registran la versión del crate y corren con `--locked`) no cambian
+nunca. **Publicar es subir `VERSION` en un PR.**
 
-**Cómo se calcula** (`src/since/since.rs`): una foto por release `vX.Y` del piso al fijado (sin los -rc) más el
-commit fijado (el `kernel.rev` del IR; su versión sale de su Makefile). Un ítem existe en una foto si:
-- syscall: está en `syscall_64.tbl` de x86_64 (abi `common` o `64`; antes de v4.2 estaba en `arch/x86/syscalls/`);
-- constante o ioctl: su header (el `header` del IR) tiene un `#define` o un enumerador con ese nombre, o lo tiene otro
-  header de la UAPI (`include/uapi`, `arch/x86/include/uapi`) con el mismo cuerpo que en la foto siguiente: se movió
-  de header (input-event-codes.h salió de input.h en v4.4; SA_RESTART pasó de asm/signal.h a asm-generic/signal-defs.h en v5.11).
-`desde` es la primera foto de la racha que termina en el fijado. Si la racha no llega al piso, pero en el piso el
-ítem estaba con el mismo cuerpo en cualquier header de `include/` o `arch/x86/include/` (no sólo la UAPI), también
-existía: sólo pasó a la UAPI después (TFD_* de include/linux/timerfd.h en v4.10, EFD_* de include/linux/eventfd.h en
-v6.5). Un header interno sólo cuenta en el piso: PKEY_DISABLE_ACCESS estuvo en include/linux/pkeys.h desde v4.6, pero
-userspace no lo podía usar hasta las syscalls de v4.9. Las definiciones se leen como texto (`cdefs.rs`: sin
-comentarios, sin evaluar `#if`), así que comparar cuerpos es conservador: un cambio de forma (`1` → `0x1`) en el
-momento de la mudanza da un `desde` más nuevo, nunca uno más viejo. Si el kernel fijado no define un ítem en el header
-que dice el IR, falla: el texto y libclang no coinciden.
+Una Release por versión, con tag `vX.Y.Z` (sin prefijo; `X.Y.Z-rc.N` es pre-release), con `UAPI.merged.json` (el IR),
+`UAPI.inputs` (sus entradas), `midland-uapi-X.Y.Z.crate`, `midland-uapi.inputs` (las entradas del crate) y
+`SHA256SUMS`. El IR **no** va dentro del crate: el crate lleva `meta::IR_SHA256`, el sha256 del IR del que salió (el
+de su línea en `SHA256SUMS`).
 
-Es el método de la tabla a mano que reemplaza (`disponibilidad.tsv` de core-uapi: syscall_64.tbl de cada release, los
-headers de la UAPI de cada release, corregido contra el árbol completo de v4.0): medido el 2026-12-03, los 83 ítems
-de la tabla (14 syscalls y 69 ítems) dan lo mismo. Con todos los manifiestos, llevan `desde` 17 de 73 syscalls, 1377
-de 3626 constantes y 93 de 310 ioctls.
+## Cada paso, por el hash de su contenido: no reprocesar lo que ya se hizo
 
-**La historia del kernel** (`src/since/git.rs`): un clon del espejo de GitHub (`torvalds/linux`; git.kernel.org no
-soporta `--filter`) en `build/linux-historia`, con un commit por versión (`--depth 1`) y `--filter=blob:none`; de los
-blobs baja sólo los que lee (los headers de la UAPI de cada versión, la tabla de syscalls y los headers enteros del
-piso), en un solo pedido. git corre con `GIT_NO_LAZY_FETCH=1`: pedir de a un blob tarda minutos, así que si faltara
-uno falla en lugar de bajarlo en silencio. Medido el 2026-12-03 en la máquina de William: desde cero, 64 commits y
-10.109 blobs, ~89 MiB y 13–23 s; con el clon ya bajado, 1,9 s y nada de red. El smoke del CI también la calcula
-(cuesta lo mismo, no depende de cuántos ítems haya): es la única prueba en un PR de que src/since habla con el espejo.
+Lo que más le importa a William: "no reprocesar lo que ya se hizo". Las entradas de cada paso se escriben en un
+archivo corto, una línea por entrada; el sha256 del archivo es el hash del paso. El contenido de los archivos lo hashea
+`hashFiles()` de Actions, sin un script propio (William, 2026-12-04: en el PR #9 era `entradas.sh`, con un `file <sha256>
+<ruta>` por archivo y la clausura de dependencias del `Cargo.lock` en awk; se cambió porque repetía lo que Actions ya
+trae y no inspiraba confianza).
 
-Formato del manifiesto (una directiva por línea, `#` comenta): `src` (.c con syscalls), `syscall` (nombre o patrón con
-`*`), `tu` (.c que aporta las banderas para leer los headers), `header` (sus `#define` enteros, ioctls y
-structs/unions), `exclude` (patrón). **Una feature nueva** es `manifest/features/<x>.manifest` **más** agregarla a la
-lista `features` del `meson.build` de la raíz. Los comentarios de los manifiestos todavía nombran `just uapi-ui`,
-`extractor/` y core/uapi: son de antes de la mudanza.
+- **El IR** (`UAPI.inputs`, en `.github/workflows/ir.yml`): `llvm` (la versión del paquete libclang1-23 de
+  apt.llvm.org que se instala: el IR guarda la de libclang en `extractor.libclang`), `kernel` (el commit fijado de
+  `ir/linux`), `rutas` (el sha256 de `git ls-files` de esos archivos) y `archivos` (`hashFiles()` de `ir/` sin el
+  kernel, más `Cargo.toml`, `Cargo.lock` y `rust-toolchain.toml`). Los `.md` y `docs/` no cuentan. Las rutas van
+  aparte porque `hashFiles()` mira sólo el contenido, y el IR guarda la ruta de cada manifiesto. Va el `Cargo.lock`
+  entero: subir una dependencia sólo del generador de la UAPI también vuelve a extraer el IR (una vez, ~2–4 min).
+- **El crate** (`midland-uapi.inputs`, en `.github/actions/crate`): `ir <sha256 del IR>`, `rutas` y `archivos` de
+  `uapi/` (sin `src/gen/`, `target/` ni `.md`) y lo común del workspace. Se calcula antes de generar y de poner la
+  versión. El crate registra en su `meta` el sha256 del IR (`IR_SHA256`).
 
-En src/extract, lo que se pueda probar sin libclang va en `extract-puro` con su prueba `unit_<x>.c` (TAP, sin
-archivos ni procesos); los adaptadores sólo traducen cursores de libclang a esa parte pura y se prueban en
-`integ_libclang.c` con C escrito en memoria. Las pruebas nuevas se registran en `src/extract/tests/meson.build`.
+`hashFiles()` existe sólo dentro de Actions: el hash no se calcula en local.
+
+**Dónde se graba el hash del IR: en `UAPI.inputs`, un asset de la Release** (y en la caché y el artifact, al lado del
+IR), **no dentro del IR**. Así el IR sigue siendo una función de su contenido (el de este PR es byte a byte el de
+v0.1.0-rc.1), el hash se puede comparar sin bajar el IR (la API de GitHub da el sha256 de cada asset, `digest`), y
+el archivo dice qué kernel y qué LLVM entraron, no sólo un número.
+
+**La reutilización** (`.github/workflows/ir.yml`): con el hash de las entradas del IR, en orden: (1) la caché de
+Actions con clave `ir-<hash>`; (2) una Release cuyo `UAPI.inputs` tenga ese sha256
+(`.github/scripts/ir-de-release.sh --hash`); (3) si no está en ninguna, la extracción (`ir/extraer.sh`). Lo que sale de
+(2) o (3) se guarda en la caché con esa clave. El alcance de la caché (documentación de GitHub, "Dependency caching",
+restricciones de acceso, leída el 2026-12-03): un run puede restaurar cachés de su rama y de la rama por omisión, y un
+PR también las de su rama base; una caché hecha en un PR es de `refs/pull/N/merge` y "cannot be restored by the base
+branch or other pull requests targeting that base branch"; una caché sin usar en 7 días se borra, y el repo tiene 10
+GB. Por eso `ir.yml` corre también en cada push a `main` que cambia las entradas del IR: deja el IR de `main` en la
+caché de `main`, que leen todos los PR y el CD. Y las Releases no vencen: si el IR de `main` es el de la última
+Release, se reutiliza de ahí aunque la caché se haya borrado. No se reutiliza el artifact de un PR desde `main`: GitHub
+aísla las cachés de los PR justamente para que un PR no envenene lo que usa `main`.
 
 ## Cómo se trabaja el repo: GitHub Flow
 
@@ -141,65 +108,79 @@ El repo vive en [github.com/midlanx/core-generator](https://github.com/midlanx/c
 sin la historia de GitLab (William: "van sin historia. empiezan como están ahora los repos").
 
 **GitHub Flow** (William, 2026-12-02: "me gustaria que en github pues usaramos github flow. claramente"):
-- `main` protegida: todo entra por PR con el CI en verde; nadie hace push directo ni force push.
-- Una rama por cambio, desde `main`, y un PR. Lo que entra a `main` es publicable.
-- La versión tiene una sola fuente: `VERSION`, `X.Y.Z` o `X.Y.Z-rc.N` para un release candidate.
+- `main` protegida: todo entra por PR con el CI en verde; nadie hace push directo ni force push. **Los PR los une
+  William**, nunca un agente. Lo que entra a `main` es publicable.
+- Una rama por cambio, desde `main`, con nombre `tipo/descripcion`, y un PR. Commits y títulos de PR con Conventional
+  Commits (tipo en inglés, descripción y cuerpo en español, con el porqué).
 
 **El CI** (`.github/workflows/ci.yml`) corre **sólo en los PR**: el ruleset de `main` exige la rama al día con `main`,
-así que el PR prueba exactamente lo que queda en `main` y el merge no lo repite. Sin el kernel (`-Dextraer=disabled`),
-salvo `smoke-extraer`. Corre en la imagen `rust:1.98.1-slim-trixie`, con **LLVM 23 de apt.llvm.org**
-(`.github/actions/llvm`; William, 2026-12-02: "usemos la 23"): la misma versión mayor que la máquina de William
-(Fedora, LLVM 23), así que clang-format, clang-tidy y el IR dan lo mismo en local y en el CI. apt.llvm.org guarda sólo
-el último build de la 23 (23.1.x): un arreglo nuevo entra solo. Jobs:
-- `merge-fmt-clippy-test`: `cargo fmt --check`, `cargo clippy -D warnings` y `cargo test` del Rust (src/merge y
-  src/since; el nombre es de antes de src/since). Instala git: la prueba de punta a punta de src/since arma un repo
-  local;
-- `extract-formato` (clang-format-check), `extract-lint` (clang-tidy), `extract-pruebas` (las suites `extract-unit`
-  y `extract-integracion`, con el JUnit como artifact) y `extract-cobertura` (llvm-cov: el reporte en el resumen
-  del job y el lcov como artifact);
-- `cargo-deny-sin-libc`: ninguna libc en el código de Rust, ni transitiva (`deny.toml`);
-- `version` (en el PR, aviso): `VERSION` con formato válido, y si su tag ya existe.
-- `smoke-extraer`: la extracción de punta a punta con lo mínimo (William, 2026-12-02: "el smoke test es el de CD y
-  necesitamos algo mas simple para el smoke test solo generar base y solo unos cuantos syscalls"):
-  `meson setup -Dsmoke=true` extrae `manifest/smoke.manifest` (openat, close, read, write) como base, con la feature
-  wayland para que el merge también corra, y el kernel en sparse sólo para esos manifiestos. Medido el 2026-12-02 en la
-  máquina de William: la extracción del smoke tarda 14 s, la completa 58 s. Calcula también la disponibilidad
-  (`-Ddisponibilidad=enabled`): ninguna de sus syscalls tiene `desde`, pero es lo único en un PR que prueba src/since
-  contra el espejo de GitHub. Medido el 2026-12-03 en local: el smoke entero (`meson compile` desde cero) 30 s, de los
-  que 13 s son la disponibilidad (la historia se baja entera aunque haya pocos ítems). Sólo si el cambio toca lo que cambia el IR
-  (lo decide el job `cambios`: `manifest/`, `src/`, `kernel/`, el kernel fijado, el build); un PR de docs no baja el
-  kernel. El IR del smoke queda como artifact (`ir-smoke`); no se publica.
+así que el PR prueba exactamente lo que queda en `main` y el merge no lo repite. Imagen
+`docker.io/library/rust:1.98.1-slim-trixie`, con **LLVM 23 de apt.llvm.org** en los jobs de C
+(`.github/actions/llvm`; William, 2026-12-02: "usemos la 23"). En etapas, y el job `cambios` (git diff contra la base
+del PR, sin actions de terceros: la org permite sólo las de GitHub y las verificadas) decide qué corre:
+- `cambios`: `ir=true` si cambia `ir/`, `ir.yml`, las actions `llvm`/`kernel-sparse`, `ir-de-release.sh` o lo común
+  (`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `deny.toml`, `ci.yml`);
+  `uapi=true` si cambia `uapi/`, `VERSION`, las actions `crate`/`cargo-deny` o lo común. Los `.md` no cuentan.
+- **La etapa del IR** (si `ir`): `ir-rust` (fmt, clippy y test de merge y since), `ir-formato` (clang-format-check),
+  `ir-lint` (clang-tidy; los avisos de clang-tidy 23 quedan como avisos), `ir-pruebas` (matriz: `extract-unit` y
+  `extract-integracion`, con el JUnit como artifact) e `ir-cobertura` (llvm-cov).
+- `ir-extraer` (si `ir` o `uapi`; llama a `ir.yml`): el IR por su hash (caché, Release o extracción), como artifact
+  `ir`. Si sólo cambió `uapi/`, sus entradas son las de `main` y el IR sale de la caché de `main` o de una Release, sin
+  extraer.
+- **La etapa de la UAPI**: `uapi-generador` (si `uapi`: fmt, clippy y test del generador, con el IR de ejemplo),
+  `cargo-deny-sin-libc` (si `ir` o `uapi`: el workspace) y `uapi-crate` (si `ir` o `uapi`, después de `ir-extraer`, con
+  su artifact: `.github/actions/crate` genera `src/gen/`, clippy del crate sin features, con cada una y con todas,
+  `tests/hello`, `tests/hello` con `compile_fail_demo` que **tiene que fallar y sólo por E0382**, `tests/disponible`,
+  `cargo deny` del crate y de `tests/`, la versión de `VERSION` y `cargo publish --dry-run`).
+- `version`: falla si `VERSION` no tiene formato válido. Que su tag ya exista es lo normal (un PR no sube la
+  versión; se sube sólo para publicar): eso sólo se informa, sin error ni aviso.
 
-**El kernel en sparse** (`kernel/sparse-checkout.sh` y `.github/actions/kernel-sparse`): medido el 2026-12-02 con
-strace, la extracción abre 4.358 archivos del kernel (29 MB de 1,6 GB): los `Kconfig`/`Makefile`/`Kbuild` de todo el
-árbol (allyesconfig los lee todos), `include/`, `arch/x86/`, `scripts/`, lo de kbuild en `tools/`, y los `.c` de los
-manifiestos con sus headers. Los patrones cubren eso con margen por carpeta (~15.400 archivos con todos los
-manifiestos) y el IR sale idéntico byte a byte al del kernel completo (medido otra vez el 2026-12-02 con los patrones
-actuales). `kernel/sparse-checkout.sh MANIFIESTO...` arma los patrones para los manifiestos que se le pasan, más lo
-que `prepare` de kbuild compila siempre (`kernel/bounds.c`, `kernel/time/timeconst.bc`, `kernel/sched/`): el smoke
-los necesita porque sus manifiestos no traen esas carpetas. Se baja el mismo commit del espejo de GitHub
-(`torvalds/linux`), con `--depth 1` y `--filter=blob:none`: git.kernel.org no soporta `--filter`.
+**Sin smoke.** Antes, `smoke-extraer` extraía un manifiesto mínimo (`ir/manifest/smoke.manifest`, William: "el smoke
+test es el de CD y necesitamos algo mas simple") y el CD la extracción completa. William cuestionó que repitieran
+trabajo ("lo que genera el smoke test ya es lo que prácticamente genera el CD"). Con la reutilización por hash, el PR
+hace la extracción completa (`ir/extraer.sh`, la misma del CD), y sólo cuando cambian las entradas del IR: así la etapa
+de la UAPI se prueba con el IR real, y el smoke no servía para eso (el generador de la UAPI falla si el IR no trae las
+features que declara el crate; el smoke traía sólo wayland). Medido en GitHub (2026-12-03): el job `smoke-extraer`
+tardaba 1 min 43 s (`meson compile`, 54 s) y el `extraer` del CD 3 min 53 s (`meson compile`, 180 s): la completa
+cuesta ~2 min más, una vez por cambio de las entradas del IR; después se reutiliza. En local (podman, la imagen del
+CI, el kernel en sparse): el job entero 2 min 24 s, la extracción ~107 s.
 
-**El CD** (`.github/workflows/cd.yml`): publicar es subir `VERSION` en un PR. En un push a `main` que cambia `VERSION`
-a una versión sin tag, extrae del kernel fijado en sparse, con todos los manifiestos, con
-`meson setup build -Dextraer=enabled -Ddisponibilidad=enabled` (el IR publicado trae siempre `desde`),
-`meson compile` y `meson test`, en la misma imagen del CI, y espera la aprobación del environment `release` (William).
-Con la aprobación crea el tag `vX.Y.Z` y la GitHub Release con `UAPI.merged.json` y `SHA256SUMS`; `X.Y.Z-rc.N` sale
-como pre-release (William: "el primer release es con v0.1.0-rc con release candidate"). **El CD corre sólo cuando un
-push a `main` cambia `VERSION`**: no en los PR ni en los merges que no la tocan. A mano (`workflow_dispatch`) extrae
-en cualquier rama y deja el IR como artifact, sin publicar.
+**El kernel en sparse** (`.github/actions/kernel-sparse`, `ir/kernel/sparse-checkout.sh`): ver `ir/CLAUDE.md`. El fetch
+y el checkout van sin `-q` (el log muestra el progreso), cada intento con `timeout` y hasta 3 intentos, y el paso lleva
+`timeout-minutes: 25` (una vez se colgó 208 s en GitHub sin mostrar nada).
 
-**El IR publicado lo produce sólo el CI.** Medido el 2026-12-02: el IR del CI (LLVM 23.1.8, apt.llvm.org) y el de la
-máquina de William (LLVM 23.1.6, Fedora) son iguales salvo `extractor.libclang` y `manifest.path` (relativo al
-builddir). Con LLVM 19 en el CI, además cambiaba cómo escribe clang el nombre (`c`) de 22 campos de tipos anónimos y
-de un parámetro de `landlock_add_rule`: por eso el CI y local van con la misma versión mayor.
+**El CD** (`.github/workflows/cd.yml`) corre en un push a `main` que cambia `VERSION` o el propio `cd.yml`, o a mano
+(`workflow_dispatch`: todo, en cualquier rama, sin publicar). Jobs:
+- `preparar`: lee `VERSION` y mira qué falta de esa versión: el crate en crates.io (el índice sparse,
+  `index.crates.io/mi/dl/midland-uapi`) y el tag `vX.Y.Z`. Publica si es un push a `main` y falta alguno; hace sólo lo
+  que falta (si falló a la mitad, se vuelve a correr).
+- `ir` (`ir.yml`): el IR por su hash. Si la Release de la versión ya existe (falta sólo el crate), su IR ya está
+  publicado y el crate sale de ése (`ir-de-release.sh --tag`), sin mirar el hash.
+- `uapi`: lo mismo que `uapi-crate` del CI (la misma action), `cargo package`, y el artifact `crate`: el `.crate`, su
+  sha256, `midland-uapi.inputs` y lo que el `.crate` lleva y el commit no (`src/gen/`, el Cargo.toml y el Cargo.lock
+  con la versión).
+- `publicar`, con **`environment: release`** (la aprobación de William), si el crate no está en crates.io: no genera ni
+  cambia nada. `cargo publish` no sube un `.crate` ya armado (lo arma él), así que restaura del artifact lo que el
+  `.crate` lleva, vuelve a empaquetar desde el mismo commit y exige el mismo sha256 (cargo package es determinista:
+  medido el 2026-12-03, dos empaquetados dan `912dc1fa…`), publica, y compara el sha256 con el `cksum` que crates.io
+  registró en su índice: lo publicado es, byte a byte, el `.crate` que se probó.
+- `release`: después de crates.io, el tag `vX.Y.Z` sobre el commit del push y la Release con el IR, `UAPI.inputs`, el
+  `.crate`, `midland-uapi.inputs` y `SHA256SUMS`, con notas generadas. Antes verifica el `.crate` contra el `cksum` de
+  crates.io. Si la Release ya existía, le suma lo que no tiene y reemplaza `SHA256SUMS` por uno con las mismas líneas de
+  antes más las nuevas (la línea del IR tiene que ser la misma). **El crate va primero:** una versión publicada en
+  crates.io no se puede volver a subir, así que el tag y la Release quedan sólo si crates.io la aceptó.
 
-**clang-tidy 23** trajo cuatro chequeos nuevos que quedan activos como avisos, sin frenar el CI, porque pueden ser
-pistas de comportamiento indefinido (William: "dejelos warnings no los quite"). El análisis de cada caso está en
-`.clang-tidy`; entre ellos hay un posible error real en `cval_norm` (`cexpr.c:21-23`: nada impide `size <= 0`).
+**El token de crates.io:** la primera publicación de un crate nuevo no puede usar Trusted Publishing (el crate tiene
+que existir en crates.io para configurarlo), así que va con el secreto **`CARGO_REGISTRY_TOKEN` del environment
+`release`**. Si el secreto existe, se usa; si no, `publicar` usa **Trusted Publishing** (OIDC, `id-token: write`):
+`rust-lang/crates-io-auth-action` (fijada por SHA, v1.0.6) cambia el token OIDC del job por uno de crates.io de corta
+duración y lo revoca al terminar. La org la permite: deja actions de GitHub y de publishers verificados
+(`gh api orgs/midlanx/actions/permissions/selected-actions`: `verified_allowed: true`), y `rust-lang` es publisher
+verificado. Para pasar a Trusted Publishing después de la primera versión: en crates.io, en el crate, agregar el
+publisher de GitHub (`midlanx` / `core-generator`, workflow `cd.yml`, environment `release`) y borrar el secreto.
 
-Los secretos los vigila el secret scanning de GitHub. Las actions van fijadas por SHA; Dependabot
-(`.github/dependabot.yml`) propone las actualizaciones de las actions y de Cargo.
+Los secretos los vigila el secret scanning de GitHub. Las actions van fijadas por SHA (la org lo exige); Dependabot
+(`.github/dependabot.yml`) propone las actualizaciones de las actions y de Cargo (el workspace, el crate y `tests/`).
 
 ## Convenciones
 

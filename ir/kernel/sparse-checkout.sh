@@ -1,14 +1,15 @@
 #!/bin/bash
 # Imprime los patrones del sparse checkout del kernel fijado (sintaxis de .gitignore, modo no-cone) para los manifiestos
-# que se pasan. Los usan el CD y el smoke del CI (.github/actions/kernel-sparse): con todos los manifiestos baja ~15.400
-# archivos del kernel en lugar de ~94.900.
+# que se pasan. Los usa la extracción del CI y del CD (.github/actions/kernel-sparse): con todos los manifiestos baja
+# ~15.400 archivos del kernel en lugar de ~94.900.
 #
 # Medido el 2026-12-02 con strace sobre la extracción completa (kbuild, src/extract y src/merge, en la imagen del CI):
 # se abren 4.358 archivos del kernel (29 MB de 1,6 GB). Los patrones los cubren con margen por carpeta, para no depender
 # de una lista exacta: con ellos el IR sale idéntico byte a byte al del kernel completo. Un manifiesto nuevo suma su
 # carpeta sola; si un .c nuevo incluye algo de otra carpeta, kbuild falla ruidoso y se agrega acá.
 #
-# uso: kernel/sparse-checkout.sh MANIFIESTO... | git -C linux sparse-checkout set --no-cone --stdin
+# uso (desde la raíz del repo): ir/kernel/sparse-checkout.sh ir/manifest/base.manifest ir/manifest/features/*.manifest \
+#   | git -C ir/linux sparse-checkout set --no-cone --stdin
 set -euo pipefail
 [[ $# -gt 0 ]] || { echo "uso: $0 MANIFIESTO..." >&2; exit 2; }
 cat <<'P'

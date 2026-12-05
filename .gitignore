@@ -1,10 +1,16 @@
-# Meson / Ninja
+# Lo de todo el repo. uapi/.gitignore suma lo suyo (uapi/midland-uapi/src/gen/, que escribe el generador).
+# Meson / Ninja (ir/build, ir/build-cov…)
 build/
 builddir/
 build-*/
 # Rust
 target/
 **/*.rs.bk
+# Lo que dejan el CI y el CD en la raíz: el IR y sus entradas (ir.yml), las entradas del crate y el paquete (cd.yml).
+/ir-hash/
+/ir-out/
+/uapi-out/
+/dist/
 # Editores
 .cache/
 *.swp

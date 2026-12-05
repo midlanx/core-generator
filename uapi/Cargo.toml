@@ -1,0 +1,41 @@
+[package]
+name = "midland-uapi-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+autobins = false
+# `cargo run` corre el generador del crate (los otros binarios son lo de Vulkan).
+default-run = "midland-uapi-rust"
+description = "Lee el IR del generador (UAPI.merged.json) y escribe src/gen/ del crate midland-uapi"
+
+# Herramienta del host: compila para el host, sin el target propio. Es miembro del workspace de la raíz del repo (con
+# ir/src/merge e ir/src/since): un solo Cargo.lock, el de la raíz, y el [profile] de la raíz. El crate (midland-uapi/)
+# queda fuera del workspace (`exclude`), y tests/hello y tests/disponible tienen su propio `[workspace]`: cada uno es
+# la raíz de lo suyo.
+
+[dependencies]
+# El IR tipado (src/ir.rs): serde con structs, y la ruta del campo que no encaja en el mensaje de error.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+# Las features que declara midland-uapi/Cargo.toml, para compararlas con las del IR.
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+# El crate se arma como tokens de Rust (quote), se valida como un archivo de Rust (syn) y se escribe formateado
+# (prettyplease): el generador no escribe Rust como texto.
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "3", default-features = false, features = ["full", "parsing", "printing"] }
+prettyplease = "0.3"
+
+[[bin]]
+name = "midland-uapi-rust"
+path = "src/main.rs"
+
+# Modo Vulkan (midland-vk, #12): IR de vulkan_core.h → crate Rust, y su oráculo contra clang.
+[[bin]]
+name = "midland-vk-rust"
+path = "src/bin/vulkan.rs"
+
+[[bin]]
+name = "midland-vk-oracle"
+path = "src/bin/vk_oracle.rs"

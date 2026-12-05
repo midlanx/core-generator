@@ -1,10 +1,16 @@
-# La parte del generador escrita en Rust: src/merge, que junta los IR de cada manifiesto en uno, y src/since, que le
-# agrega desde qué versión del kernel existe cada ítem (el IR que se publica).
-# Herramientas del host: compilan para el host, sin el target propio.
-# Las compila Meson (src/meson.build); no son crates publicados.
+# Los paquetes de Rust de los dos generadores, en un workspace (son varios, con un solo Cargo.lock):
+#   ir/src/merge  junta los IR de cada manifiesto en uno (midland-ir-merge; lo compila Meson, ir/src/meson.build);
+#   ir/src/since  le agrega desde qué versión del kernel existe cada ítem (midland-ir-since; también por Meson);
+#   uapi          el generador de la UAPI: el IR → src/gen/ del crate midland-uapi (midland-uapi-rust).
+# Herramientas del host: compilan para el host, sin el target propio, y no se publican.
+#
+# Fuera del workspace, cada uno con su propio `[workspace]` vacío: uapi/midland-uapi, el crate que se publica (no
+# compila hasta que se genera su src/gen/, y su versión la pone el CD desde VERSION), y uapi/tests/hello y
+# uapi/tests/disponible (compilan para el target propio, con su .cargo/config.toml). Un `exclude` acá no alcanzaría:
+# están debajo de uapi/, que es miembro, y cargo toma como miembro todo lo que está debajo de un miembro.
 [workspace]
 resolver = "3"
-members = ["src/merge", "src/since"]
+members = ["ir/src/merge", "ir/src/since", "uapi"]
 
 [workspace.dependencies]
 serde_json = "1"
