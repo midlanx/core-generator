@@ -2,7 +2,7 @@
 # El IR (UAPI.merged.json) de una GitHub Release de este repo, verificado contra el SHA256SUMS de esa Release.
 #
 #   ir-de-release.sh --hash HASH DESTINO   busca, entre las 30 Releases más nuevas, una con un UAPI.inputs cuyo sha256
-#                                          es HASH (el hash de las entradas del IR: entradas.sh ir). Si la hay, deja
+#                                          es HASH (el hash de las entradas del IR: ir.yml). Si la hay, deja
 #                                          su UAPI.merged.json y su UAPI.inputs en DESTINO y sale con 0; si no, sale
 #                                          con 3 sin tocar DESTINO. El sha256 de cada asset lo da la API de GitHub
 #                                          (`digest`): para buscar no baja nada.

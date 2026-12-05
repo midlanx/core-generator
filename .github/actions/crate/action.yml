@@ -3,8 +3,9 @@
 # `cargo publish --dry-run`. Lo usan el CI (job uapi-crate) y el CD (job uapi): el crate que se publica pasó por las
 # mismas pruebas que el PR. El IR llega como artifact de la etapa del IR (el job ir-extraer, .github/workflows/ir.yml).
 #
-# Deja en uapi-out/midland-uapi.inputs las entradas del crate (entradas.sh uapi: el sha256 del IR y el código de uapi/),
-# calculadas antes de tocar la versión; su sha256 identifica el crate generado.
+# Deja en uapi-out/midland-uapi.inputs las entradas del crate (el sha256 del IR, el de la lista de rutas de uapi/ y el
+# hashFiles() de Actions sobre uapi/ y lo común del workspace), calculadas antes de generar y de tocar la versión; su
+# sha256 identifica el crate generado.
 #
 # Pide el repo ya clonado con git, y curl, jq y lld instalados (el job los instala antes del checkout): el target
 # propio enlaza con ld.lld, que la imagen rust:1.98.1-slim-trixie no trae. tests/hello y tests/disponible se corren
@@ -23,6 +24,24 @@ runs:
       shell: bash
       run: rustup component add rust-src clippy
 
+    # Antes de generar: hashFiles() mira sólo el contenido (por eso van también las rutas), y src/gen/ y target/ no
+    # existen todavía (igual se excluyen).
+    - name: las entradas del crate
+      shell: bash
+      env:
+        IR: ${{ inputs.ir }}
+        ARCHIVOS: ${{ hashFiles('uapi/**', '!uapi/midland-uapi/src/gen/**', '!**/target/**', '!**/*.md', '!**/docs/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+      run: |
+        [[ -n "$ARCHIVOS" ]] || { echo "::error::hashFiles no encontró los archivos de uapi/"; exit 1; }
+        ir=$(sha256sum <"$IR" | cut -d' ' -f1)
+        rutas=$(git ls-files -- uapi Cargo.toml Cargo.lock rust-toolchain.toml ':!:*.md' ':!:**/docs/**' | sha256sum | cut -d' ' -f1)
+        mkdir -p uapi-out
+        printf 'ir %s\nrutas %s\narchivos %s\n' "$ir" "$rutas" "$ARCHIVOS" > uapi-out/midland-uapi.inputs
+        h=$(sha256sum <uapi-out/midland-uapi.inputs | cut -d' ' -f1)
+        echo "entradas del crate: $h"
+        cat uapi-out/midland-uapi.inputs
+        { echo "### El crate: entradas \`$h\`"; echo '```'; cat uapi-out/midland-uapi.inputs; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
     - name: generar uapi/midland-uapi/src/gen/
       shell: bash
       env:
@@ -31,11 +50,6 @@ runs:
         ir=$(realpath "$IR")
         echo "IR: sha256 $(sha256sum <"$ir" | cut -d' ' -f1)"
         (cd uapi && cargo run --release --locked --bin midland-uapi-rust -- "$ir" midland-uapi)
-        mkdir -p uapi-out
-        ./entradas.sh uapi "$ir" > uapi-out/midland-uapi.inputs
-        h=$(sha256sum <uapi-out/midland-uapi.inputs | cut -d' ' -f1)
-        echo "entradas del crate: $h"
-        { echo "### El crate"; echo "- IR: \`$(sha256sum <"$ir" | cut -d' ' -f1)\`"; echo "- entradas del crate (\`entradas.sh uapi\`): \`$h\`"; } >> "$GITHUB_STEP_SUMMARY"
 
     # Sin features, cada feature sola y todas: un ítem bajo un cfg que use algo de otra feature rompe sólo en una.
     - name: clippy del crate (sin features, cada una, todas)

@@ -7,7 +7,7 @@
 # apt.llvm.org guarda sólo el último build de cada versión mayor (23.1.x): un arreglo nuevo de la 23 entra solo.
 #
 # La salida `version` es la versión del paquete libclang1-23 (p. ej. `1:23.1.8~++20261201073837+07d1eed783f3-1~exp1~
-# 20261201193948.103`): es una de las entradas del IR (entradas.sh, en la raíz), porque el IR guarda la de libclang
+# 20261201193948.103`): es una de las entradas del IR (.github/workflows/ir.yml), porque el IR guarda la de libclang
 # (`extractor.libclang`). Con `instalar: false` sólo agrega el repositorio y dice qué versión se instalaría: alcanza
 # para calcular el hash de las entradas del IR sin instalar LLVM (si ese IR ya está, no hace falta). Con `instalar: true`
 # instala y verifica que la versión instalada sea ésa: si apt.llvm.org publicó otro build entre medio, falla (el hash

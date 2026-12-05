@@ -23,7 +23,7 @@ hacerlo asi"):
   (`src/since`, 2026-12-03): lo incremental es la bajada (el clon de la historia guarda lo que ya bajó; una versión
   nueva baja sólo su commit y sus blobs nuevos); el cálculo se rehace entero, porque con la historia ya bajada todos
   los ítems tardan 1,9 s (medido): una caché por ítem no ahorraría nada que se note. El IR entero, en cambio, no se
-  vuelve a extraer si sus entradas no cambiaron (`../entradas.sh ir`: ver `../CLAUDE.md`).
+  vuelve a extraer si sus entradas no cambiaron (el hash de sus entradas en `.github/workflows/ir.yml`: ver `../CLAUDE.md`).
 
 ## Qué hay
 

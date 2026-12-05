@@ -6,7 +6,7 @@
 #
 # Qué corre lo decide el job `cambios` con git diff contra la base del PR (sin actions de terceros: la org permite sólo
 # las de GitHub y las verificadas):
-#   - si cambia lo que afecta al IR (ir/, el workspace de Cargo, el toolchain, entradas.sh, las actions del IR): la
+#   - si cambia lo que afecta al IR (ir/, el workspace de Cargo, el toolchain, las actions del IR): la
 #     etapa del IR (lint y pruebas de C y de Rust) e ir-extraer, y después la etapa de la UAPI con ese IR;
 #   - si cambia sólo uapi/: sólo la etapa de la UAPI; ir-extraer corre igual, pero las entradas del IR son las de main
 #     y el IR sale de la caché de main o de una Release (por su hash), sin extraer;
@@ -50,7 +50,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          comun='Cargo\.(toml|lock)$|rust-toolchain\.toml$|rustfmt\.toml$|deny\.toml$|entradas\.sh$|\.github/workflows/ci\.yml$'
+          comun='Cargo\.(toml|lock)$|rust-toolchain\.toml$|rustfmt\.toml$|deny\.toml$|\.github/workflows/ci\.yml$'
           ir_re="^(ir/|\.github/workflows/ir\.yml$|\.github/actions/(llvm|kernel-sparse)/|\.github/scripts/ir-de-release\.sh$|$comun)"
           uapi_re="^(uapi/|VERSION$|\.github/actions/(crate|cargo-deny)/|$comun)"
           git diff --name-only "$BASE" HEAD | grep -v '\.md$' > cambios.txt || true
