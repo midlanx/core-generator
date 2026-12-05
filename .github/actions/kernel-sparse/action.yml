@@ -1,12 +1,3 @@
-# El kernel fijado (el commit del submódulo ir/linux) en sparse checkout: sólo lo que usa la extracción de los
-# manifiestos que se piden, según ir/kernel/sparse-checkout.sh (con todos, ~15.400 archivos de ~94.900). Lo baja con
-# --depth 1 y --filter=blob:none del espejo de GitHub (torvalds/linux), el mismo commit: git.kernel.org no soporta
-# --filter. Medido el 2026-12-02: con todos los manifiestos, el IR sale idéntico byte a byte al del kernel completo.
-#
-# git fetch y git checkout van sin -q y con --progress: el log muestra lo que baja (una vez se colgó 208 s en GitHub
-# sin mostrar nada). Con --filter=blob:none, el fetch baja el commit y los árboles, y el checkout baja los blobs del
-# sparse: los dos van a la red. Cada intento tiene un tiempo límite (`timeout`) y se reintenta hasta 3 veces; el paso
-# del workflow que usa esta action lleva además su `timeout-minutes` (dentro de un composite no se puede).
 name: kernel-sparse
 description: El kernel fijado, sólo lo que usa la extracción
 inputs:
@@ -25,9 +16,7 @@ runs:
         [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no encuentro el commit fijado del submódulo ir/linux"; exit 1; }
         rm -rf ir/linux && git init -q ir/linux
         git -C ir/linux remote add origin https://github.com/torvalds/linux.git
-        # shellcheck disable=SC2086 # MANIFIESTOS es una lista de rutas
         ir/kernel/sparse-checkout.sh $MANIFIESTOS | git -C ir/linux sparse-checkout set --no-cone --stdin
-        # intentar SEGUNDOS DESCRIPCIÓN COMANDO...: hasta 3 intentos, cada uno con su tiempo límite.
         intentar() {
           local limite=$1 que=$2; shift 2
           for intento in 1 2 3; do

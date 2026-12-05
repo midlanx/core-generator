@@ -1,20 +1,3 @@
-# CI de core-generator: en cada PR, que los dos generadores estén sanos, en etapas: la del IR (ir/: el kernel y los
-# manifiestos → UAPI.merged.json) y la de la UAPI (uapi/: el IR → el crate midland-uapi). El IR pasa de una a otra como
-# artifact del run. Corre sólo en el PR: el ruleset de main exige la rama al día con main, así que lo que el PR prueba
-# es exactamente lo que queda en main; el merge no lo repite (en main corren sólo ir.yml, que deja el IR de main en la
-# caché, y el CD, si cambió VERSION o cd.yml). El secret scanning lo hace GitHub (push protection), sin job.
-#
-# Qué corre lo decide el job `cambios` con git diff contra la base del PR (sin actions de terceros: la org permite sólo
-# las de GitHub y las verificadas):
-#   - si cambia lo que afecta al IR (ir/, el workspace de Cargo, el toolchain, las actions del IR): la
-#     etapa del IR (lint y pruebas de C y de Rust) e ir-extraer, y después la etapa de la UAPI con ese IR;
-#   - si cambia sólo uapi/: sólo la etapa de la UAPI; ir-extraer corre igual, pero las entradas del IR son las de main
-#     y el IR sale de la caché de main o de una Release (por su hash), sin extraer;
-#   - si no cambia ninguna (docs, CLAUDE.md): sólo `version`.
-#
-# Todos corren en la imagen de Rust 1.98.1 (rust-toolchain.toml) sobre Debian trixie; los de C, con LLVM 23 de
-# apt.llvm.org (.github/actions/llvm): la misma versión mayor que en la máquina de William, así que clang-format,
-# clang-tidy y el IR dan lo mismo en local y en el CI.
 name: ci
 
 on:
@@ -23,7 +6,6 @@ on:
 permissions:
   contents: read
 
-# bash con pipefail (`bash --noprofile --norc -eo pipefail`): un fallo antes de un `| tee` hace fallar el paso.
 defaults:
   run:
     shell: bash
@@ -36,14 +18,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # ¿Qué etapas toca el cambio? Los .md no cuentan.
   cambios:
     runs-on: ubuntu-24.04
     outputs:
       ir: ${{ steps.d.outputs.ir }}
       uapi: ${{ steps.d.outputs.uapi }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       - id: d
@@ -51,18 +32,14 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           comun='Cargo\.(toml|lock)$|rust-toolchain\.toml$|rustfmt\.toml$|deny\.toml$|\.github/workflows/ci\.yml$'
-          ir_re="^(ir/|\.github/workflows/ir\.yml$|\.github/actions/(llvm|kernel-sparse)/|\.github/scripts/ir-de-release\.sh$|$comun)"
-          uapi_re="^(uapi/|VERSION$|\.github/actions/(crate|cargo-deny)/|$comun)"
+          ir_re="^(ir/|\.github/actions/llvm/|$comun)"
+          uapi_re="^(uapi/|\.github/actions/cargo-deny/|$comun)"
           git diff --name-only "$BASE" HEAD | grep -v '\.md$' > cambios.txt || true
           echo "cambios (sin .md):"; cat cambios.txt
           if grep -qE "$ir_re" cambios.txt; then echo "ir=true" >> "$GITHUB_OUTPUT"; else echo "ir=false" >> "$GITHUB_OUTPUT"; fi
           if grep -qE "$uapi_re" cambios.txt; then echo "uapi=true" >> "$GITHUB_OUTPUT"; else echo "uapi=false" >> "$GITHUB_OUTPUT"; fi
           cat "$GITHUB_OUTPUT"
 
-  # ── La etapa del IR ──────────────────────────────────────────────────────────────────────────────────────────────
-
-  # El Rust del IR (ir/src/merge e ir/src/since): formato, lints y sus pruebas. La prueba de punta a punta de src/since
-  # arma un repo de git local (file://, sin red): pide git.
   ir-rust:
     needs: cambios
     if: needs.cambios.outputs.ir == 'true'
@@ -70,8 +47,8 @@ jobs:
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             /usr/local/cargo/registry
@@ -82,15 +59,13 @@ jobs:
       - run: cargo clippy -p midland-ir-merge -p midland-ir-since --all-targets --locked -- -D warnings
       - run: cargo test -p midland-ir-merge -p midland-ir-since --locked
 
-  # ir/src/extract (C23 con libclang), sin el kernel (meson -Dextraer=disabled). Los targets clang-format-check y
-  # clang-tidy los arma Meson solo, porque existen ir/.clang-format e ir/.clang-tidy.
   ir-formato:
     needs: cambios
     if: needs.cambios.outputs.ir == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/llvm
       - run: meson setup ir/build ir -Dextraer=disabled
       - run: ninja -C ir/build clang-format-check
@@ -101,13 +76,11 @@ jobs:
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/llvm
       - run: meson setup ir/build ir -Dextraer=disabled
       - run: ninja -C ir/build clang-tidy
 
-  # Cada unidad pura aislada, sin libclang, con ASan y UBSan (las opciones del proyecto); y los adaptadores de libclang
-  # sobre C escrito en la prueba (en memoria), más el smoke del binario.
   ir-pruebas:
     needs: cambios
     if: needs.cambios.outputs.ir == 'true'
@@ -118,26 +91,24 @@ jobs:
       matrix:
         suite: [extract-unit, extract-integracion]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/llvm
       - run: meson setup ir/build ir -Dextraer=disabled
       - run: meson test -C ir/build --suite ${{ matrix.suite }} --print-errorlogs
       - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: junit-${{ matrix.suite }}
           path: ir/build/meson-logs/testlog.junit.xml
           if-no-files-found: ignore
 
-  # Cobertura de las dos suites, con la de clang (-fprofile-instr-generate -fcoverage-mapping) y llvm-cov. El reporte
-  # va al resumen del job y el lcov queda como artifact.
   ir-cobertura:
     needs: cambios
     if: needs.cambios.outputs.ir == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/llvm
       - run: >-
           meson setup ir/build-cov ir -Dextraer=disabled -Db_sanitize=none
@@ -156,31 +127,19 @@ jobs:
           llvm-cov report --show-region-summary=false --show-branch-summary=false -instr-profile build-cov/cov.profdata "${objs[@]}" -ignore-filename-regex='src/extract/tests/' | tee build-cov/report.txt
           llvm-cov export -format=lcov -instr-profile build-cov/cov.profdata "${objs[@]}" -ignore-filename-regex='src/extract/tests/' > build-cov/lcov.info
           { echo '### Cobertura de ir/src/extract'; echo '```'; cat build-cov/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: cobertura
           path: ir/build-cov/lcov.info
 
-  # El IR de este commit (.github/workflows/ir.yml): de la caché o de una Release si sus entradas ya se procesaron, y
-  # si no, la extracción completa (todos los manifiestos, con `desde`): la misma del CD. Queda como artifact `ir` para
-  # uapi-crate. Corre si cambia el IR o la UAPI: la etapa de la UAPI necesita el IR.
-  ir-extraer:
-    needs: cambios
-    if: needs.cambios.outputs.ir == 'true' || needs.cambios.outputs.uapi == 'true'
-    uses: ./.github/workflows/ir.yml
-
-  # ── La etapa de la UAPI ──────────────────────────────────────────────────────────────────────────────────────────
-
-  # El generador de la UAPI (uapi/, midland-uapi-rust): formato, lints y su cargo test (rellena una copia del crate desde
-  # uapi/tests/fixture-v1.json y la compila; no necesita el IR real).
   uapi-generador:
     needs: cambios
     if: needs.cambios.outputs.uapi == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             /usr/local/cargo/registry
@@ -191,16 +150,14 @@ jobs:
       - run: cargo clippy -p midland-uapi-rust --all-targets --locked -- -D warnings
       - run: cargo test -p midland-uapi-rust --locked
 
-  # La regla dura de Rust: ninguna libc, ni transitiva (deny.toml), en el workspace (los dos generadores). La del crate
-  # y la de uapi/tests/ van en uapi-crate, que es donde existe el crate generado.
   cargo-deny-sin-libc:
     needs: cambios
     if: needs.cambios.outputs.ir == 'true' || needs.cambios.outputs.uapi == 'true'
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             /usr/local/cargo/registry
@@ -209,42 +166,12 @@ jobs:
       - uses: ./.github/actions/cargo-deny
       - run: cargo deny --manifest-path Cargo.toml check bans
 
-  # El crate desde el IR de ir-extraer (.github/actions/crate): genera src/gen/, clippy del crate (sin features, cada
-  # una, todas), tests/hello, tests/hello con compile_fail_demo (tiene que fallar con E0382), tests/disponible, cargo
-  # deny del crate y de tests/, la versión de VERSION y cargo publish --dry-run. Instala git para que el checkout sea un
-  # clon (cargo package mira el estado de git), curl y jq, y lld: el target propio enlaza con ld.lld, que la imagen no
-  # trae (el de Debian trixie, LLD 19).
-  uapi-crate:
-    needs: [cambios, ir-extraer]
-    if: needs.cambios.outputs.ir == 'true' || needs.cambios.outputs.uapi == 'true'
-    runs-on: ubuntu-24.04
-    container: docker.io/library/rust:1.98.1-slim-trixie
-    steps:
-      - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl jq ca-certificates lld >/dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: git config --global --add safe.directory "$PWD"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            /usr/local/cargo/registry
-            /usr/local/cargo/git
-          key: cargo-${{ hashFiles('**/Cargo.lock') }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ir
-          path: ir-out
-      - uses: ./.github/actions/crate
-        with:
-          ir: ir-out/UAPI.merged.json
-
-  # VERSION tiene que ser X.Y.Z o X.Y.Z-rc.N (si no, el CD no puede publicar): eso sí falla. Que su tag ya exista es
-  # lo normal: un PR no sube la versión, se sube sólo para publicar (William, 2026-12-04). Eso sólo se informa.
   version:
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       - run: |

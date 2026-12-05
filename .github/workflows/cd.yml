@@ -1,17 +1,3 @@
-# CD de core-generator: el pipeline entero, una versión: el IR (UAPI.merged.json) y el crate midland-uapi que sale de
-# él, publicados juntos. El crate va a crates.io; el IR, sus entradas, el .crate y SHA256SUMS, a la GitHub Release
-# vX.Y.Z (una por versión; X.Y.Z-rc.N sale como pre-release). La versión tiene una sola fuente: VERSION.
-#
-# Cuándo corre: en un push a main que cambia VERSION (publicar es subir VERSION en un PR) o este archivo (un cambio del
-# CD se prueba publicando lo que falte de la versión actual). `preparar` mira qué falta de esa versión: el crate en
-# crates.io y el tag (la Release). Si no falta nada, no hace nada; si falta algo, hace sólo eso (idempotente: un CD que
-# falló a la mitad se vuelve a correr y termina). A mano (workflow_dispatch): todo, en cualquier rama, sin publicar.
-#
-# Jobs: preparar → ir (el IR: de la caché o de una Release por el hash de sus entradas, o extraído; .github/workflows/
-# ir.yml) → uapi (genera, prueba, pone la versión de VERSION y empaqueta: el .crate como artifact) → publicar (con la
-# aprobación del environment `release`: publica en crates.io el .crate ya armado, sin cambiar nada) → release (el tag
-# y la Release). El crate va antes que el tag y la Release: una versión publicada en crates.io no se puede volver a
-# subir, así que el tag y la Release quedan sólo si crates.io la aceptó.
 name: cd
 
 on:
@@ -23,7 +9,6 @@ on:
 permissions:
   contents: read
 
-# bash con pipefail (`bash --noprofile --norc -eo pipefail`): un fallo antes de un `| tee` hace fallar el paso.
 defaults:
   run:
     shell: bash
@@ -36,7 +21,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Qué falta de la versión de VERSION: el crate en crates.io (su índice) y el tag vX.Y.Z (la Release).
   preparar:
     runs-on: ubuntu-24.04
     outputs:
@@ -46,7 +30,7 @@ jobs:
       publicar-crate: ${{ steps.v.outputs.publicar-crate }}
       release-existe: ${{ steps.v.outputs.release-existe }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       - id: v
@@ -56,7 +40,6 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           if [[ "$v" == *-rc.* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
           if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then tag=true; else tag=false; fi
-          # El índice de crates.io (sparse): una línea JSON por versión publicada; 404 si el crate no existe.
           crate=false
           if idx=$(curl -fsSL --retry 3 https://index.crates.io/mi/dl/midland-uapi 2>/dev/null); then
             if jq -e --arg v "$v" 'select(.vers == $v)' <<<"$idx" >/dev/null; then crate=true; fi
@@ -73,8 +56,6 @@ jobs:
             echo "::notice::v$v: no se publica nada (ya está todo, o no es un push a main)."
           fi
 
-  # El IR (.github/workflows/ir.yml): por el hash de sus entradas, de la caché de main o de una Release, o extraído.
-  # Si la Release de esta versión ya existe (sólo falta el crate), su IR ya está publicado: el crate sale de ése.
   ir:
     needs: preparar
     if: needs.preparar.outputs.publicar == 'true' || github.event_name != 'push'
@@ -82,20 +63,15 @@ jobs:
     with:
       release: ${{ needs.preparar.outputs.publicar == 'true' && needs.preparar.outputs.release-existe == 'true' && format('v{0}', needs.preparar.outputs.version) || '' }}
 
-  # El crate desde ese IR, con las mismas pruebas que el job uapi-crate del CI (.github/actions/crate, que termina
-  # poniendo la versión de VERSION y con cargo publish --dry-run), y el .crate empaquetado. El artifact `crate` lleva el
-  # .crate, su sha256, las entradas del crate (midland-uapi.inputs) y lo que el commit no tiene y el .crate sí: el
-  # src/gen/ generado y el Cargo.toml y el Cargo.lock con la versión. publicar lo restaura tal cual: no genera nada.
   uapi:
     needs: [preparar, ir]
     runs-on: ubuntu-24.04
     container: docker.io/library/rust:1.98.1-slim-trixie
     steps:
-      # git (el checkout como clon), curl y jq, y lld (el target propio enlaza con ld.lld): como uapi-crate del CI.
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl jq ca-certificates lld >/dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: git config --global --add safe.directory "$PWD"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ir
           path: ir-out
@@ -113,24 +89,12 @@ jobs:
           cp uapi/midland-uapi/Cargo.toml uapi/midland-uapi/Cargo.lock dist/fuente/
           cp -r uapi/midland-uapi/src/gen dist/fuente/gen
           (cd dist && sha256sum "midland-uapi-$VERSION.crate" | tee crate.sha256)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: crate
           path: dist/
           if-no-files-found: error
 
-  # Sólo con la aprobación del environment release, y sólo si el crate no está en crates.io: publica el .crate que
-  # armó `uapi`, sin generar ni cambiar nada. cargo publish no sube un .crate ya armado (lo arma él): por eso este job
-  # restaura del artifact lo que el .crate lleva y el commit no (src/gen/, el Cargo.toml y el Cargo.lock con la
-  # versión), vuelve a empaquetar desde el mismo commit, exige el mismo sha256 (cargo package es determinista: medido
-  # el 2026-12-03 en core-uapi) y publica. Después compara el sha256 con el `cksum` que crates.io registró en su índice:
-  # lo publicado es, byte a byte, el .crate que se probó.
-  #
-  # El token de crates.io: si el environment release tiene el secreto CARGO_REGISTRY_TOKEN, se usa ése (la primera
-  # publicación de un crate nuevo no puede usar Trusted Publishing: el crate tiene que existir para configurarlo). Si
-  # no lo tiene, Trusted Publishing: rust-lang/crates-io-auth-action cambia el token OIDC del job por un token de
-  # crates.io de corta duración (y lo revoca al terminar). Para eso el crate tiene que tener configurado en crates.io
-  # el publisher de GitHub: midlanx/core-generator, workflow cd.yml, environment release.
   publicar:
     needs: [preparar, uapi]
     if: needs.preparar.outputs.publicar-crate == 'true'
@@ -144,9 +108,9 @@ jobs:
       TIENE_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
     steps:
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git curl jq ca-certificates >/dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: git config --global --add safe.directory "$PWD"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: crate
           path: dist
@@ -165,7 +129,7 @@ jobs:
       - name: Trusted Publishing (si no hay CARGO_REGISTRY_TOKEN)
         id: auth
         if: env.TIENE_TOKEN != 'true'
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
       - name: cargo publish
         working-directory: uapi/midland-uapi
         env:
@@ -186,11 +150,6 @@ jobs:
           done
           echo "::error::midland-uapi $VERSION no apareció en el índice de crates.io en 10 minutos"; exit 1
 
-  # Después de crates.io: el tag vX.Y.Z sobre el commit del push y la GitHub Release con el IR, sus entradas, el .crate,
-  # las entradas del crate y SHA256SUMS, con notas generadas. Si la Release ya existía (le faltaba sólo el crate), le
-  # suma lo que no tiene: su IR es el mismo con el que se armó el crate (`ir` lo tomó de ahí). Antes, el .crate se
-  # compara con el cksum de crates.io: la Release lleva lo publicado. Va en el runner (trae gh), fuera del contenedor.
-  # Si falla, se vuelve a correr el CD (o este job): publicar no se repite si el crate ya está en crates.io.
   release:
     needs: [preparar, ir, uapi, publicar]
     if: >-
@@ -200,11 +159,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ir
           path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: crate
           path: dist
@@ -222,8 +181,6 @@ jobs:
           [[ ! -f UAPI.inputs ]] || assets+=(UAPI.inputs)
           sha256sum "${assets[@]}" | tee SHA256SUMS
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # La Release ya existe: su IR tiene que ser éste, y se le suma lo que falta. SHA256SUMS se reemplaza por uno
-            # que tiene las mismas líneas de antes y las nuevas.
             gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS -O SHA256SUMS.antes
             grep '  UAPI\.merged\.json$' SHA256SUMS.antes | cmp - <(grep '  UAPI\.merged\.json$' SHA256SUMS) ||
               { echo "::error::el IR de la Release v$VERSION no es el del crate"; exit 1; }

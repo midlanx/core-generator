@@ -1,17 +1,3 @@
-# LLVM 23, de apt.llvm.org (el repositorio oficial de LLVM para Debian trixie), con lo que pide ir/src/extract: clang,
-# clang-format, clang-tidy, libclang, llvm-cov y llvm-profdata, más Meson y Ninja. Es la misma versión mayor que la de la
-# máquina de William (Fedora, LLVM 23): el formato, el lint y el IR salen iguales en local y en el CI (William,
-# 2026-12-02: "usemos la 23"). /usr/lib/llvm-23/bin trae todo sin sufijo y va primero en el PATH, y CC=clang queda para
-# el resto del job (sólo en los jobs que usan esta action). Corre dentro de la imagen rust:1.98.1-slim-trixie.
-#
-# apt.llvm.org guarda sólo el último build de cada versión mayor (23.1.x): un arreglo nuevo de la 23 entra solo.
-#
-# La salida `version` es la versión del paquete libclang1-23 (p. ej. `1:23.1.8~++20261201073837+07d1eed783f3-1~exp1~
-# 20261201193948.103`): es una de las entradas del IR (.github/workflows/ir.yml), porque el IR guarda la de libclang
-# (`extractor.libclang`). Con `instalar: false` sólo agrega el repositorio y dice qué versión se instalaría: alcanza
-# para calcular el hash de las entradas del IR sin instalar LLVM (si ese IR ya está, no hace falta). Con `instalar: true`
-# instala y verifica que la versión instalada sea ésa: si apt.llvm.org publicó otro build entre medio, falla (el hash
-# ya calculado no sería el de lo que se extrae) y se reintenta el job.
 name: llvm
 description: LLVM 23 de apt.llvm.org, Meson y Ninja
 inputs:
@@ -51,7 +37,6 @@ runs:
         [[ -n "$version" && "$version" != "(none)" ]] || { echo "::error::apt.llvm.org no tiene libclang1-23"; exit 1; }
         echo "libclang1-23 de apt.llvm.org: $version"
         if [[ "$INSTALAR" == true ]]; then
-          # shellcheck disable=SC2086 # EXTRA es una lista de paquetes
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang-23 llvm-23 \
             libclang-23-dev libclang-rt-23-dev clang-format-23 clang-tidy-23 meson ninja-build python3-pip \
             $EXTRA >/dev/null

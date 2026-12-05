@@ -1,16 +1,3 @@
-# La etapa de la UAPI sobre un IR: el generador (uapi/, midland-uapi-rust) rellena uapi/midland-uapi/src/gen/ y se prueba
-# todo lo que depende del crate generado; al final, la versión de VERSION en el Cargo.toml del crate y el
-# `cargo publish --dry-run`. Lo usan el CI (job uapi-crate) y el CD (job uapi): el crate que se publica pasó por las
-# mismas pruebas que el PR. El IR llega como artifact de la etapa del IR (el job ir-extraer, .github/workflows/ir.yml).
-#
-# Deja en uapi-out/midland-uapi.inputs las entradas del crate (el sha256 del IR, el de la lista de rutas de uapi/ y el
-# hashFiles() de Actions sobre uapi/ y lo común del workspace), calculadas antes de generar y de tocar la versión; su
-# sha256 identifica el crate generado.
-#
-# Pide el repo ya clonado con git, y curl, jq y lld instalados (el job los instala antes del checkout): el target
-# propio enlaza con ld.lld, que la imagen rust:1.98.1-slim-trixie no trae. tests/hello y tests/disponible se corren
-# desde su carpeta: así cargo lee su .cargo/config.toml (el target propio y build-std), que pide RUSTC_BOOTSTRAP=1 y
-# rust-src.
 name: crate
 description: Genera uapi/midland-uapi/src/gen/ desde el IR, prueba el crate y le pone la versión de VERSION
 inputs:
@@ -24,8 +11,6 @@ runs:
       shell: bash
       run: rustup component add rust-src clippy
 
-    # Antes de generar: hashFiles() mira sólo el contenido (por eso van también las rutas), y src/gen/ y target/ no
-    # existen todavía (igual se excluyen).
     - name: las entradas del crate
       shell: bash
       env:
@@ -51,7 +36,6 @@ runs:
         echo "IR: sha256 $(sha256sum <"$ir" | cut -d' ' -f1)"
         (cd uapi && cargo run --release --locked --bin midland-uapi-rust -- "$ir" midland-uapi)
 
-    # Sin features, cada feature sola y todas: un ítem bajo un cfg que use algo de otra feature rompe sólo en una.
     - name: clippy del crate (sin features, cada una, todas)
       shell: bash
       working-directory: uapi/midland-uapi
@@ -72,8 +56,6 @@ runs:
         RUSTC_BOOTSTRAP: "1"
       run: cargo run --release --locked
 
-    # Tiene que fallar, y sólo por E0382 (usar un fd ya entregado a close): si falla por otra cosa, la prueba no prueba
-    # lo que dice.
     - name: tests/hello con compile_fail_demo (tiene que fallar con E0382)
       shell: bash
       working-directory: uapi/tests/hello
@@ -102,7 +84,6 @@ runs:
 
     - uses: ./.github/actions/cargo-deny
 
-    # Sin libc en el crate ni en lo que lo usa (deny.toml de la raíz).
     - name: cargo deny del crate y de tests/
       shell: bash
       run: |
@@ -111,15 +92,10 @@ runs:
           cargo deny --manifest-path "$m" check bans
         done
 
-    # Después de las pruebas: la versión de VERSION en el Cargo.toml del crate (en el repo está en 0.0.0), verificada
-    # con cargo metadata (uapi/set-version.sh).
     - name: la versión de VERSION
       shell: bash
       run: uapi/set-version.sh
 
-    # Empaqueta y compila el paquete como lo vería crates.io, con la versión que se publicaría, sin publicar.
-    # --allow-dirty: src/gen/ está en el .gitignore y cargo lo ve como cambios sin commitear, y set-version.sh cambió el
-    # Cargo.toml y el Cargo.lock del crate.
     - name: cargo publish --dry-run
       shell: bash
       working-directory: uapi/midland-uapi
