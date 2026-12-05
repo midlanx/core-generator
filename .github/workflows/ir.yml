@@ -1,22 +1,3 @@
-# La etapa del IR: el IR (UAPI.merged.json) de las entradas de este commit, reutilizado si ya se hizo y extraído si no.
-# Lo deja como artifact `ir` (UAPI.merged.json y UAPI.inputs) para la etapa de la UAPI del mismo run.
-#
-# Las entradas del IR (entradas.sh ir: la versión de LLVM que se instalaría, el commit del kernel fijado, todo ir/,
-# lo que compila src/merge y src/since del Cargo.lock, y el toolchain de Rust) se escriben en UAPI.inputs; su sha256
-# es el hash del IR. Con ese hash, en orden:
-#   1. la caché de Actions `ir-<hash>`;
-#   2. una Release de este repo con un UAPI.inputs de ese sha256 (.github/scripts/ir-de-release.sh);
-#   3. si no está en ninguna, la extracción (ir/extraer.sh: el kernel en sparse, todos los manifiestos, con `desde`).
-# Lo que sale de 2 o 3 se guarda en la caché con esa clave.
-#
-# El alcance de la caché (documentación de GitHub, "Caching dependencies to speed up workflows", restricciones de
-# acceso): un run puede restaurar cachés de su rama (en un PR, refs/pull/N/merge) y de la rama base o por omisión
-# (main), pero no las de otras ramas ni las de un PR. La caché que hace un PR sirve sólo a ese PR; la que hace main
-# sirve a todos los PR y al CD. Por eso este workflow corre también solo, en cada push a main que cambia las entradas
-# del IR: deja en la caché de main el IR de main, y el próximo PR que no toque ir/ (o el CD) lo reutiliza sin extraer.
-#
-# Lo llaman el CI (ci.yml, job ir-extraer) y el CD (cd.yml, job ir). El CD, cuando la Release de VERSION ya existe,
-# pasa `release`: el IR de esa versión ya está publicado y el crate sale de ése, sin mirar el hash.
 name: ir
 
 on:
@@ -33,7 +14,6 @@ on:
       origen:
         description: de dónde salió el IR (cache, release, release-de-la-version o extraido)
         value: ${{ jobs.extraer.outputs.origen }}
-  # En main: el IR de main en la caché de main, que leen todos los PR y el CD.
   push:
     branches: [main]
     paths:
@@ -41,7 +21,6 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
-      - entradas.sh
       - .github/workflows/ir.yml
       - .github/actions/llvm/**
       - .github/actions/kernel-sparse/**
@@ -51,7 +30,6 @@ on:
 permissions:
   contents: read
 
-# bash con pipefail (`bash --noprofile --norc -eo pipefail`): un fallo antes de un `| tee` hace fallar el paso.
 defaults:
   run:
     shell: bash
@@ -65,13 +43,10 @@ jobs:
       hash: ${{ steps.hash.outputs.hash }}
       origen: ${{ steps.origen.outputs.origen }}
     steps:
-      # git (el checkout como clon: entradas.sh usa git ls-files), curl y jq (las Releases), zstd (la caché: con el
-      # mismo compresor en todos los jobs, la misma clave da la misma caché).
       - run: apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates curl jq zstd >/dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: git config --global --add safe.directory '*'
 
-      # La versión de LLVM que se instalaría, sin instalarla: es una entrada del IR.
       - id: llvm
         uses: ./.github/actions/llvm
         with:
@@ -80,16 +55,19 @@ jobs:
       - id: hash
         env:
           LLVM: ${{ steps.llvm.outputs.version }}
+          ARCHIVOS: ${{ hashFiles('ir/**', '!ir/linux/**', '!ir/build*/**', '!**/*.md', '!**/docs/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
         run: |
+          [[ -n "$ARCHIVOS" ]] || { echo "::error::hashFiles no encontró los archivos del IR"; exit 1; }
+          kernel=$(git rev-parse HEAD:ir/linux)
+          rutas=$(git ls-files -- ir Cargo.toml Cargo.lock rust-toolchain.toml ':!:ir/linux' ':!:*.md' ':!:**/docs/**' | sha256sum | cut -d' ' -f1)
           mkdir -p ir-hash
-          ./entradas.sh ir "$LLVM" > ir-hash/UAPI.inputs
+          printf 'llvm %s\nkernel %s\nrutas %s\narchivos %s\n' "$LLVM" "$kernel" "$rutas" "$ARCHIVOS" > ir-hash/UAPI.inputs
           h=$(sha256sum < ir-hash/UAPI.inputs | cut -d' ' -f1)
           echo "hash=$h" >> "$GITHUB_OUTPUT"
           echo "entradas del IR: $h"
-          grep -v '^file ' ir-hash/UAPI.inputs
-          { echo "### Las entradas del IR: \`$h\`"; echo '```'; grep -v '^file ' ir-hash/UAPI.inputs; echo "… y $(grep -c '^file ' ir-hash/UAPI.inputs) archivos"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat ir-hash/UAPI.inputs
+          { echo "### Las entradas del IR: \`$h\`"; echo '```'; cat ir-hash/UAPI.inputs; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      # El CD, con la Release de VERSION ya publicada: su IR, tal cual.
       - id: release-de-la-version
         if: inputs.release != ''
         env:
@@ -99,7 +77,7 @@ jobs:
 
       - id: cache
         if: inputs.release == ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ir-out
           key: ir-${{ steps.hash.outputs.hash }}
@@ -117,14 +95,11 @@ jobs:
             echo "hay=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Ni en la caché ni en una Release: se extrae. El kernel en sparse con todos los manifiestos.
       - if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true' && steps.release.outputs.hay != 'true'
         timeout-minutes: 25
         uses: ./.github/actions/kernel-sparse
         with:
           manifiestos: ir/manifest/base.manifest ir/manifest/features/*.manifest
-      # kbuild pide make, flex, bison, bc, libelf y openssl; headers_install, rsync; LLVM=1, lld. La versión de libclang
-      # tiene que ser la del hash.
       - if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true' && steps.release.outputs.hay != 'true'
         uses: ./.github/actions/llvm
         with:
@@ -137,11 +112,10 @@ jobs:
           mkdir -p ir-out
           cp ir/build/UAPI.merged.json ir-out/
 
-      # Lo que salió de una Release o de la extracción, a la caché, con sus entradas.
       - if: steps.release.outputs.hay == 'true' || steps.extraer.conclusion == 'success'
         run: cp ir-hash/UAPI.inputs ir-out/UAPI.inputs
       - if: steps.release.outputs.hay == 'true' || steps.extraer.conclusion == 'success'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ir-out
           key: ir-${{ steps.hash.outputs.hash }}
@@ -158,13 +132,12 @@ jobs:
           elif [[ "$DE_RELEASE" == true ]]; then o=release
           else o=extraido; fi
           echo "origen=$o" >> "$GITHUB_OUTPUT"
-          # Con el hash (no con la Release de la versión), las entradas que acompañan al IR son las de este commit.
           if [[ -z "$RELEASE" ]]; then cmp ir-hash/UAPI.inputs ir-out/UAPI.inputs; fi
           ir=$(sha256sum < ir-out/UAPI.merged.json | cut -d' ' -f1)
           echo "::notice::IR $ir, de: $o (entradas $HASH)"
           { echo "### El IR: \`$ir\`"; echo "De: **$o**."; } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ir
           path: ir-out/

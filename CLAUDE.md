@@ -28,7 +28,6 @@ Lo que es de todo el repo, una sola vez:
 - `rust-toolchain.toml` (1.98.1 con rust-src): rustup lo busca hacia arriba, así que vale en todo el repo, incluidos
   `uapi/midland-uapi` y `uapi/tests/*`; Meson lo lee para el toolchain de cargo. `rustfmt.toml` y `deny.toml` (ninguna
   libc, ni transitiva): de los dos generadores y del crate. Eran iguales en los dos repos.
-- `entradas.sh`: las entradas de cada paso, para su hash (ver abajo). Es de los dos pasos.
 - `README.md`, `CLAUDE.md`, `LICENSE` (MPL-2.0, igual en los dos repos), `docs/` (los PoC, iguales en los dos repos),
   `.gitignore` (lo común; `uapi/.gitignore` suma `src/gen/`), `.gitmodules` (el submódulo en `ir/linux`) y `.github/`.
 
@@ -68,23 +67,28 @@ de su línea en `SHA256SUMS`).
 
 ## Cada paso, por el hash de su contenido: no reprocesar lo que ya se hizo
 
-Lo que más le importa a William: "no reprocesar lo que ya se hizo". `entradas.sh` lista las entradas de cada paso, una
-línea por entrada, ordenadas; el sha256 de la lista es el hash del paso.
+Lo que más le importa a William: "no reprocesar lo que ya se hizo". Las entradas de cada paso se escriben en un
+archivo corto, una línea por entrada; el sha256 del archivo es el hash del paso. El contenido de los archivos lo hashea
+`hashFiles()` de Actions, sin un script propio (William, 2026-12-04: en el PR #9 era `entradas.sh`, con un `file <sha256>
+<ruta>` por archivo y la clausura de dependencias del `Cargo.lock` en awk; se cambió porque repetía lo que Actions ya
+trae y no inspiraba confianza).
 
-- **El IR** (`./entradas.sh ir LLVM > UAPI.inputs`): `llvm` (la versión del paquete libclang1-23 de apt.llvm.org que
-  se instala: el IR guarda la de libclang en `extractor.libclang`), `kernel` (el commit fijado de `ir/linux`), un
-  `file <sha256> <ruta>` por archivo de `ir/` (manifiestos, `kernel.config`, el código del generador, su build y
-  `extraer.sh`, con sus opciones), más `Cargo.toml`, `rust-toolchain.toml` y `entradas.sh`, y un `crate` por paquete
-  del `Cargo.lock` que usan merge y since (su clausura: subir una dependencia sólo del generador de la UAPI no cambia
-  el hash del IR). Los `.md` y `docs/` no cuentan. Se toma el contenido del árbol de trabajo, no de HEAD.
-- **El crate** (`./entradas.sh uapi IR > midland-uapi.inputs`): `ir <sha256 del IR>`, todo `uapi/` (sin `.md`), y
-  la clausura de `midland-uapi-rust` en el `Cargo.lock`. Se calcula antes de poner la versión. El crate registra en su
-  `meta` el sha256 del IR (`IR_SHA256`).
+- **El IR** (`UAPI.inputs`, en `.github/workflows/ir.yml`): `llvm` (la versión del paquete libclang1-23 de
+  apt.llvm.org que se instala: el IR guarda la de libclang en `extractor.libclang`), `kernel` (el commit fijado de
+  `ir/linux`), `rutas` (el sha256 de `git ls-files` de esos archivos) y `archivos` (`hashFiles()` de `ir/` sin el
+  kernel, más `Cargo.toml`, `Cargo.lock` y `rust-toolchain.toml`). Los `.md` y `docs/` no cuentan. Las rutas van
+  aparte porque `hashFiles()` mira sólo el contenido, y el IR guarda la ruta de cada manifiesto. Va el `Cargo.lock`
+  entero: subir una dependencia sólo del generador de la UAPI también vuelve a extraer el IR (una vez, ~2–4 min).
+- **El crate** (`midland-uapi.inputs`, en `.github/actions/crate`): `ir <sha256 del IR>`, `rutas` y `archivos` de
+  `uapi/` (sin `src/gen/`, `target/` ni `.md`) y lo común del workspace. Se calcula antes de generar y de poner la
+  versión. El crate registra en su `meta` el sha256 del IR (`IR_SHA256`).
+
+`hashFiles()` existe sólo dentro de Actions: el hash no se calcula en local.
 
 **Dónde se graba el hash del IR: en `UAPI.inputs`, un asset de la Release** (y en la caché y el artifact, al lado del
 IR), **no dentro del IR**. Así el IR sigue siendo una función de su contenido (el de este PR es byte a byte el de
-v0.1.0-rc.1), el hash se puede comparar sin bajar el IR (la API de GitHub da el sha256 de cada asset, `digest`), y la
-lista dice qué entró (qué kernel, qué LLVM, el sha256 de cada archivo), no sólo un número.
+v0.1.0-rc.1), el hash se puede comparar sin bajar el IR (la API de GitHub da el sha256 de cada asset, `digest`), y
+el archivo dice qué kernel y qué LLVM entraron, no sólo un número.
 
 **La reutilización** (`.github/workflows/ir.yml`): con el hash de las entradas del IR, en orden: (1) la caché de
 Actions con clave `ir-<hash>`; (2) una Release cuyo `UAPI.inputs` tenga ese sha256
@@ -97,11 +101,6 @@ GB. Por eso `ir.yml` corre también en cada push a `main` que cambia las entrada
 caché de `main`, que leen todos los PR y el CD. Y las Releases no vencen: si el IR de `main` es el de la última
 Release, se reutiliza de ahí aunque la caché se haya borrado. No se reutiliza el artifact de un PR desde `main`: GitHub
 aísla las cachés de los PR justamente para que un PR no envenene lo que usa `main`.
-
-Medido el 2026-12-03 (en local): el hash de las entradas del IR es el mismo en la máquina de William y en la imagen
-del CI con la misma versión de LLVM (`6827fd4c…`); un comentario agregado a `ir/manifest/features/wayland.manifest`
-lo cambia (`9284053e…`: otra clave, se extrae), y al sacarlo vuelve a `6827fd4c…`. El hash del crate no cambia con
-eso (`65c007c2…`), porque el IR no cambió.
 
 ## Cómo se trabaja el repo: GitHub Flow
 
@@ -120,7 +119,7 @@ así que el PR prueba exactamente lo que queda en `main` y el merge no lo repite
 (`.github/actions/llvm`; William, 2026-12-02: "usemos la 23"). En etapas, y el job `cambios` (git diff contra la base
 del PR, sin actions de terceros: la org permite sólo las de GitHub y las verificadas) decide qué corre:
 - `cambios`: `ir=true` si cambia `ir/`, `ir.yml`, las actions `llvm`/`kernel-sparse`, `ir-de-release.sh` o lo común
-  (`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `deny.toml`, `entradas.sh`, `ci.yml`);
+  (`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `deny.toml`, `ci.yml`);
   `uapi=true` si cambia `uapi/`, `VERSION`, las actions `crate`/`cargo-deny` o lo común. Los `.md` no cuentan.
 - **La etapa del IR** (si `ir`): `ir-rust` (fmt, clippy y test de merge y since), `ir-formato` (clang-format-check),
   `ir-lint` (clang-tidy; los avisos de clang-tidy 23 quedan como avisos), `ir-pruebas` (matriz: `extract-unit` y
@@ -133,7 +132,8 @@ del PR, sin actions de terceros: la org permite sólo las de GitHub y las verifi
   su artifact: `.github/actions/crate` genera `src/gen/`, clippy del crate sin features, con cada una y con todas,
   `tests/hello`, `tests/hello` con `compile_fail_demo` que **tiene que fallar y sólo por E0382**, `tests/disponible`,
   `cargo deny` del crate y de `tests/`, la versión de `VERSION` y `cargo publish --dry-run`).
-- `version` (aviso, `continue-on-error`): `VERSION` con formato válido, y si su tag ya existe.
+- `version`: falla si `VERSION` no tiene formato válido. Que su tag ya exista es lo normal (un PR no sube la
+  versión; se sube sólo para publicar): eso sólo se informa, sin error ni aviso.
 
 **Sin smoke.** Antes, `smoke-extraer` extraía un manifiesto mínimo (`ir/manifest/smoke.manifest`, William: "el smoke
 test es el de CD y necesitamos algo mas simple") y el CD la extracción completa. William cuestionó que repitieran

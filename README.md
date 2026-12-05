@@ -10,6 +10,6 @@ La UAPI de Linux para Midland, en dos pasos de un mismo pipeline, con una sola v
    [`midland-uapi`](uapi/midland-uapi/), que se publica en crates.io.
 
 Cada versión sale en una GitHub Release `vX.Y.Z` con el IR, sus entradas, el `.crate` y `SHA256SUMS`, y el crate en
-crates.io. Cada paso se identifica por el hash de sus entradas (`entradas.sh`): lo que ya se procesó no se repite.
+crates.io. Cada paso se identifica por el hash de sus entradas (`hashFiles()` de Actions, en `.github/workflows/ir.yml` y `.github/actions/crate`): lo que ya se procesó no se repite.
 
 Ver `CLAUDE.md`.
