@@ -7,9 +7,13 @@
 #                                          su UAPI.merged.json, su UAPI.inputs y su UAPI.headers.tar.zst en DESTINO y sale
 #                                          con 0; si no, sale con 3 sin tocar DESTINO. El sha256 de cada asset lo da la API de GitHub
 #                                          (`digest`): para buscar no baja nada.
-#   ir-de-release.sh --tag vX.Y.Z DESTINO  el IR de esa Release (y su UAPI.inputs, si lo tiene) en DESTINO. Lo usa
-#                                          el CD cuando la Release de VERSION ya existe: su IR ya está publicado y el
-#                                          crate de esa versión sale de ése.
+#   ir-de-release.sh --tag vX.Y.Z DESTINO  el IR de esa Release (y su UAPI.inputs y su UAPI.headers.tar.zst, si los
+#                                          tiene: las Releases anteriores a v0.1.0-rc.1 no tienen el tarball y sólo
+#                                          avisa) en DESTINO. Lo usa el CD cuando la Release de VERSION ya existe:
+#                                          su IR ya está publicado y el crate de esa versión sale de ése.
+#
+# Cada archivo bajado se verifica contra su línea del SHA256SUMS de la Release. Se prueba sin red, con un `curl` de
+# mentira que sirve una Release armada a mano: .github/scripts/test-ir-de-release.sh (meson test 'ir-de-release').
 #
 # Variables: GITHUB_REPOSITORY (por omisión midlanx/core-generator) y GH_TOKEN (opcional: sin token, la API permite
 # 60 pedidos por hora). Pide curl, jq y sha256sum.
