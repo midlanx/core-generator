@@ -149,8 +149,10 @@ del PR, sin actions de terceros: la org permite sólo las de GitHub y las verifi
 - **La etapa del IR** (si `ir`): `ir-rust` (fmt, clippy y test de merge, oracle y since), `ir-formato` (clang-format-check),
   `ir-lint` (clang-tidy; los avisos de clang-tidy 23 quedan como avisos), `ir-pruebas` (matriz: `extract-unit` y
   `extract-integracion`, con el JUnit como artifact) e `ir-cobertura` (llvm-cov). El oráculo contra los headers de C
-  corre con la extracción (`ir/extraer.sh` llama a `meson test`), o sea en `ir-extraer`, cuando cambian las entradas del
-  IR (lo que se reutiliza de la caché o de una Release ya lo pasó).
+  **no corre en los PR**: corre con la extracción (`ir/extraer.sh` llama a `meson test`, que incluye `oraculo` y `tarball`),
+  y el CI no extrae. La extracción está en `.github/workflows/ir.yml`: la corre su disparador `push` a `main` (si cambian
+  las rutas de `ir/`) y el job `ir` del CD (`cd.yml`), y sólo cuando las entradas del IR no están en la caché ni en una
+  Release (lo que se reutiliza ya lo pasó).
 - `ir-extraer` (si `ir` o `uapi`; llama a `ir.yml`): el IR por su hash (caché, Release o extracción), como artifact
   `ir`. Si sólo cambió `uapi/`, sus entradas son las de `main` y el IR sale de la caché de `main` o de una Release, sin
   extraer.
