@@ -50,6 +50,7 @@ syscall inotify_*
 syscall getdents64        # listar /dev/input (struct linux_dirent64 no es UAPI: la da el IR)
 syscall clock_gettime     # timestamps de los eventos (CLOCK_MONOTONIC) y latencia
 syscall clock_nanosleep   # esperas de los tests
+syscall clock_getres      # libmidland-c: clock_getres()
 syscall memfd_create      # memoria anónima: el origen de un dma-buf por udmabuf
 syscall fcntl             # F_ADD_SEALS: udmabuf exige el memfd sellado contra achicarse
 syscall ftruncate         # el tamaño del memfd
@@ -70,6 +71,9 @@ syscall pkey_mprotect sondeo 0 0 0 0xffffffff
 syscall pkey_free
 syscall arch_prctl        # FS del thread principal
 syscall sched_yield
+syscall sched_getparam         # libmidland-c: sched_getparam(), sched_setscheduler() y sched_getscheduler()
+syscall sched_setscheduler
+syscall sched_getscheduler
 syscall socketpair        # el canal app <-> plataforma: SOCK_SEQPACKET (fd 3 heredado)
 syscall sendmsg           # un datagrama con hasta un fd por SCM_RIGHTS
 syscall recvmsg           # lo recibe (MSG_CMSG_CLOEXEC)
@@ -89,12 +93,14 @@ syscall prctl             # PR_SET_PDEATHSIG: la app muere si muere la plataform
 header include/uapi/linux/prctl.h             # PR_SET_PDEATHSIG
 src kernel/signal.c                   # kill
 syscall kill              # la plataforma mata a una app colgada (que no suelta card0)
+syscall tgkill            # libmidland-c: raise() y pthread_kill() señalan a un hilo (tgid, tid)
 header arch/x86/include/uapi/asm/signal.h     # SIGKILL
 # SIGRTMAX vale _NSIG, que en userspace no está definido (asm/signal.h:60, fuera de __KERNEL__): el
 # oráculo de C no lo puede evaluar. La plataforma no lo usa.
 exclude SIGRTMAX
 src kernel/exit.c                     # wait4
 syscall wait4
+syscall fork              # libmidland-c: fork() (x86_64 la tiene; no es clone3)
 header include/uapi/linux/wait.h              # WNOHANG, __WALL
 
 # ── Headers ───────────────────────────────────────────────────────────────
@@ -184,6 +190,18 @@ exclude DRM_IOCTL_MODE_ATTACHMODE
 exclude DRM_IOCTL_MODE_DETACHMODE
 exclude DRM_IOCTL_GEM_CHANGE_HANDLE
 header include/uapi/asm-generic/socket.h      # SOL_SOCKET
+
+# libmidland-c: poll() y sus eventos (POLLIN, POLLOUT…), con struct pollfd. asm/poll.h de x86 es sólo el envoltorio
+# de asm-generic/poll.h (generic-y), que es donde están las definiciones.
+src fs/select.c                       # poll
+syscall poll
+header include/uapi/asm-generic/poll.h        # POLL*, struct pollfd
+
+# _NSIG y NSIG no se piden: no son UAPI de x86_64. _NSIG (64) está en include/uapi/asm-generic/signal.h, que el
+# asm/signal.h de x86 no incluye (arch/x86/include/uapi/asm/signal.h incluye sólo asm-generic/signal-defs.h), y en
+# arch/x86/include/asm/signal.h, que es interno del kernel. NSIG vale 32 en arch/x86/include/uapi/asm/signal.h:15,
+# bajo `#ifndef __KERNEL__` (contexto de usuario, no el de la extracción), y es el número viejo de señales, sin las de
+# tiempo real. Quien los necesite los define con el valor del kernel (_NSIG 64), no con una UAPI que el IR pueda dar.
 
 # ── RFC 0003 §1.1, PoC 5 (UI-10): el árbol en un memfd, y el kernel que detecta qué se escribió ──
 src mm/userfaultfd.c                          # userfaultfd (en el kernel 7.x vive en mm/, no en fs/)
