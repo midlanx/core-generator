@@ -1,6 +1,6 @@
 //! midland-ir-oracle: compara el IR con los headers de la UAPI en C.
 //!
-//! uso: midland-ir-oracle IR.json INCLUDE --modo MODO --tu TU --excepciones ARCHIVO --libc DIR [--clang CLANG] [--sabotaje]
+//! uso: midland-ir-oracle IR.json INCLUDE --modo MODO --tu TU --excepciones ARCHIVO --libc DIR --bitfields N [--clang CLANG] [--sabotaje]
 //!   IR.json          UAPI.merged.json
 //!   INCLUDE          el `include/` de los headers de la UAPI (`make headers_install`, UAPI.headers.tar.zst)
 //!   --modo MODO      c23, c++17 o c++23
@@ -8,16 +8,21 @@
 //!   --libc DIR       lo mínimo de libc que piden esos headers (stubs/: sys/time.h…); los headers de la UAPI en
 //!                    contexto de usuario incluyen `<sys/time.h>`, y el oráculo compila sin libc
 //!   --excepciones F  las diferencias conocidas (excepciones.rs: una por línea, con su porqué)
+//!   --bitfields N    cuántos campos bitfield tiene el IR. clang no admite `offsetof` ni `sizeof` de un bitfield, así que
+//!                    no se pueden comprobar: el oráculo los lista uno por uno y falla si no son N (si el IR cambia,
+//!                    se revisan y se cambia el número)
 //!   --clang CLANG    el compilador (por omisión `clang`)
-//!   --sabotaje       altera una constante, un tamaño y un offset del IR. Es la prueba del oráculo: sale con 1 si los
-//!                    vio fallar a los tres (y sólo a ésos), y con 0 si no (entonces el oráculo no sirve).
+//!   --sabotaje       altera una constante, un tamaño y un offset del IR. Es la prueba del oráculo: sale con 0 sólo si
+//!                    vio fallar a los tres y a ningún otro ítem; con 3 si no los vio como se esperaba (entonces el
+//!                    oráculo no sirve); con 1 si falló por otra cosa, y con otro código si se cayó.
 //!
 //! Sale con 0 si el IR y los headers coinciden salvo por las excepciones, y con 1 si no: una diferencia sin
 //! excepción, una excepción que ya no falla o una de un ítem que no está.
 //!
 //! De cada ítem comprueba, con `static_assert` en un TU de clang (`-fsyntax-only`, sin libc): el valor de cada
-//! constante (y, en C, si es un `#define`, su tamaño y signo), el valor de cada ioctl, `__NR_x == nr` de cada syscall, y de cada tipo UAPI con
-//! nombre `sizeof`, `__alignof__` y el `__builtin_offsetof` de cada campo con nombre que no es un bitfield.
+//! constante (y, en C, si es un `#define`, su tamaño y signo), el valor de cada ioctl, `__NR_x == nr` de cada syscall,
+//! y de cada tipo UAPI con nombre `sizeof` y `__alignof__`, y de cada campo (también los de los tipos anónimos, a
+//! través de su padre) el `__builtin_offsetof`, el `sizeof` y, en un entero, el signo.
 mod clang;
 mod excepciones;
 mod plan;
@@ -27,6 +32,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::{env, fs, process::ExitCode};
+
+/// El código de salida de `--sabotaje` cuando el oráculo no vio lo que se le sabotó (0 es verlo; 1, un error).
+const SABOTAGE_NOT_SEEN: u8 = 3;
 
 fn die(msg: impl AsRef<str>) -> ! {
     eprintln!("FALLA: {}", msg.as_ref());
@@ -76,13 +84,14 @@ struct Args {
     exceptions: String,
     clang: String,
     sabotage: bool,
+    bitfields: usize,
 }
 
 fn args() -> Args {
     let a: Vec<String> = env::args().collect();
-    let usage = "uso: midland-ir-oracle IR.json INCLUDE --modo MODO --tu TU --excepciones ARCHIVO --libc DIR [--clang CLANG] [--sabotaje]";
-    let (mut pos, mut mode, mut tu, mut ex, mut stubs, mut clang, mut sabotage) =
-        (vec![], None, None, None, None, "clang".to_string(), false);
+    let usage = "uso: midland-ir-oracle IR.json INCLUDE --modo MODO --tu TU --excepciones ARCHIVO --libc DIR --bitfields N [--clang CLANG] [--sabotaje]";
+    let (mut pos, mut mode, mut tu, mut ex, mut stubs, mut clang, mut sabotage, mut bitfields) =
+        (vec![], None, None, None, None, "clang".to_string(), false, None);
     let mut k = 1;
     while k < a.len() {
         let val = |k: &mut usize| {
@@ -98,6 +107,7 @@ fn args() -> Args {
             "--excepciones" => ex = Some(val(&mut k)),
             "--libc" => stubs = Some(val(&mut k)),
             "--clang" => clang = val(&mut k),
+            "--bitfields" => bitfields = val(&mut k).parse::<usize>().ok().or_else(|| die_usage(usage)),
             "--sabotaje" => sabotage = true,
             o if o.starts_with("--") => {
                 eprintln!("opción desconocida {o}\n{usage}");
@@ -107,7 +117,9 @@ fn args() -> Args {
         }
         k += 1;
     }
-    let (Some(mode), Some(tu), Some(exceptions), Some(stubs), [ir, include]) = (mode, tu, ex, stubs, &pos[..]) else {
+    let (Some(mode), Some(tu), Some(exceptions), Some(stubs), Some(bitfields), [ir, include]) =
+        (mode, tu, ex, stubs, bitfields, &pos[..])
+    else {
         eprintln!("{usage}");
         std::process::exit(2);
     };
@@ -120,11 +132,20 @@ fn args() -> Args {
         exceptions,
         clang,
         sabotage,
+        bitfields,
     }
 }
 
+fn die_usage<T>(usage: &str) -> T {
+    eprintln!("{usage}");
+    std::process::exit(2)
+}
+
 fn main() -> ExitCode {
-    let a = args();
+    run(&args())
+}
+
+fn run(a: &Args) -> ExitCode {
     let mut ir: Value =
         serde_json::from_str(&fs::read_to_string(&a.ir).unwrap_or_else(|e| die(format!("{}: {e}", a.ir))))
             .unwrap_or_else(|e| die(format!("{}: IR inválido: {e}", a.ir)));
@@ -157,15 +178,17 @@ fn main() -> ExitCode {
     let v = judge(&p.ids(), &out.failed, &ex, &a.mode);
 
     println!(
-        "oráculo {}: {} constantes ({} enumeradores), {} ioctls, {} syscalls, {} tipos ({} campos): {} aserciones en {} headers; \
-         {} excepciones aplicadas",
+        "oráculo {}: {} constantes ({} enumeradores), {} ioctls, {} syscalls, {} tipos con nombre y {} anónimos \
+         ({} campos, {} bitfields sin comprobar): {} aserciones en {} headers; {} excepciones aplicadas",
         a.mode,
         p.constants,
         p.enumerators,
         p.ioctls,
         p.syscalls,
         p.types,
+        p.anonymous,
         p.fields,
+        p.bitfields.len(),
         p.asserts.len(),
         p.includes.len(),
         v.excepted.len()
@@ -174,6 +197,9 @@ fn main() -> ExitCode {
         println!("  saltados: {n} {why}");
     }
     if !a.sabotage {
+        for b in &p.bitfields {
+            println!("  sin comprobar: {}: {}", b.id, b.why);
+        }
         for id in &v.excepted {
             println!("  excepción: {id}: {}", ex[id].why);
         }
@@ -182,21 +208,29 @@ fn main() -> ExitCode {
     if a.sabotage {
         let want: BTreeSet<String> = sabotaged.into_iter().collect();
         if v.unexpected == want && out.other.is_empty() {
-            eprintln!(
-                "el oráculo vio el sabotaje: {}",
+            println!(
+                "el oráculo vio el sabotaje, exactamente: {}",
                 want.iter().cloned().collect::<Vec<_>>().join(", ")
             );
-            return ExitCode::from(1);
+            return ExitCode::SUCCESS;
         }
-        println!(
+        eprintln!(
             "FALLA: el oráculo no vio el sabotaje como se esperaba. Esperaba: {want:?}. Vio: {:?}. Otros errores: {}",
             v.unexpected,
             out.other.len()
         );
-        return ExitCode::SUCCESS;
+        return ExitCode::from(SABOTAGE_NOT_SEEN);
     }
 
     let mut bad = 0;
+    if p.bitfields.len() != a.bitfields {
+        eprintln!(
+            "BITFIELDS: el IR tiene {} y se esperaban {} (--bitfields): hay que revisar los nuevos y cambiar el número",
+            p.bitfields.len(),
+            a.bitfields
+        );
+        bad += 1;
+    }
     for l in &out.other {
         eprintln!("ERROR de compilación fuera de las aserciones: {l}");
         bad += 1;
@@ -310,5 +344,62 @@ mod tests {
             .unwrap();
         assert!(clang::run(nada.to_str().unwrap(), "c23", &dir.join("inc"), &dir, &tup, &lines).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Corre `run` con `--sabotaje` sobre el IR chico y un "clang" que falla, con un error de aserción, en las líneas
+    /// de los ítems `fallan` (de los ids del plan sabotado); devuelve el código de salida.
+    fn sabotaje_con(nombre: &str, fallan: &[&str]) -> String {
+        let dir = env::temp_dir().join(format!("oracle-sabotaje-{nombre}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("inc/linux")).unwrap();
+        fs::write(dir.join("inc/linux/types.h"), "").unwrap();
+        let ir = plan::tests::ir_chico();
+        fs::write(
+            dir.join("ir.json"),
+            format!("{{\"schema\":\"midland-uapi/1\",{}", &ir.to_string()[1..]),
+        )
+        .unwrap();
+        fs::write(dir.join("ex.txt"), "").unwrap();
+        let mut sab = ir;
+        plan::sabotage(&mut sab).unwrap();
+        let (_, lines) = plan::render(&plan::plan(&sab, true).unwrap());
+        let tu = dir.join("tu.c");
+        let mut script = String::from("#!/bin/sh\n");
+        for (n, id) in &lines {
+            if fallan.contains(&id.as_str()) {
+                script += &format!("echo \"{}:{n}:1: error: static assertion failed\" >&2\n", tu.display());
+            }
+        }
+        script += "exit 1\n";
+        let fake = dir.join("clang.sh");
+        fs::write(&fake, script).unwrap();
+        std::process::Command::new("chmod")
+            .arg("+x")
+            .arg(&fake)
+            .status()
+            .unwrap();
+        let a = Args {
+            ir: dir.join("ir.json").to_string_lossy().into_owned(),
+            include: dir.join("inc"),
+            stubs: dir.clone(),
+            mode: "c23".to_string(),
+            tu,
+            exceptions: dir.join("ex.txt").to_string_lossy().into_owned(),
+            clang: fake.to_string_lossy().into_owned(),
+            sabotage: true,
+            bitfields: 0,
+        };
+        let code = format!("{:?}", run(&a));
+        let _ = fs::remove_dir_all(&dir);
+        code
+    }
+
+    #[test]
+    fn el_sabotaje_sale_con_0_solo_si_vio_exactamente_los_tres() {
+        let tres = ["const FUTEX_WAKE", "type inotify_event", "field epoll_event.data"];
+        assert!(sabotaje_con("ok", &tres).contains("(0)"), "vio los tres");
+        // Que vea sólo dos, o que vea un ítem de más, no es verlo: sale con SABOTAGE_NOT_SEEN (3), no con 0.
+        assert!(sabotaje_con("dos", &tres[..2]).contains("(3)"));
+        assert!(sabotaje_con("de-mas", &[tres[0], tres[1], tres[2], "syscall read"]).contains("(3)"));
     }
 }
