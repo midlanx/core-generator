@@ -1,0 +1,50 @@
+# Las diferencias entre el IR y los headers de la UAPI que se conocen y se aceptan (src/oracle: midland-ir-oracle).
+#
+# Una por línea: MODOS TIPO NOMBRE -- porqué. MODOS es `*` o una lista de c23, c++17, c++23; TIPO NOMBRE es el ítem
+# (const, ioctl, syscall, type, `field TAG.CAMPO`). Un ítem excepcionado tiene que fallar: si pasa, la excepción sobra
+# y el oráculo falla (para que no queden excepciones viejas). Sólo se suma una con su porqué, medido.
+#
+# Todas salen de lo mismo: el IR se extrae en el contexto del kernel (las banderas de kbuild, `__KERNEL__` definido) y
+# headers_install deja los headers en el contexto de usuario, que a veces es otra cosa. Medido el 2026-12-21 con
+# clang 23.1.6 sobre el kernel 3dab139d (7.2-rc4), con los 3 modos (c23, c++17, c++23).
+#
+# El TU del oráculo define SNDRV_LITTLE_ENDIAN (x86_64 es little endian; el header de userspace espera que lo defina quien
+# lo incluye, como alsa-lib), así que las SNDRV_PCM_FORMAT_S16 y compañía no son excepciones.
+#
+# Otras diferencias que se midieron y no son excepciones, porque el oráculo no las compara:
+#  - los enumeradores (593) sólo se comparan por valor: su tipo es el del enum en el IR, int en C23 y el enum en C++;
+#  - el tamaño y el signo de las constantes `#define` sólo se comparan en C23 (el IR describe tipos de C): en C++ una
+#    constante de carácter (ELFMAG1, DRM_IOCTL_BASE, DMA_BUF_BASE, SYNC_IOC_MAGIC…, 8) es `char` y no `int`;
+#  - los 6 tipos cuyo tag es el nombre de un typedef de struct anónimo (Elf32_Dyn, Elf64_Dyn, Elf32_Verdef,
+#    Elf64_Verdef, Elf32_Verdaux, Elf64_Verdaux) se nombran con su `c` (el typedef), que compila: no hacen falta.
+
+# linux/input.h:26-38: en contexto de usuario (sin __KERNEL__, y sin __USE_TIME_BITS64 de 32 bits) el header instalado
+# tiene `struct timeval time` y no `__sec` y `__usec`. El tamaño y el alineamiento coinciden (24, 8) y los comprueba el
+# oráculo; la API es otra: el crate midland-uapi trae `__sec`/`__usec` (unsigned long), el C trae `time.tv_sec`.
+* field input_event.__sec -- en contexto de usuario el header instalado tiene `struct timeval time` (input.h:26) y no este campo
+* field input_event.__usec -- en contexto de usuario el header instalado tiene `struct timeval time` (input.h:26) y no este campo
+
+# sound/asound.h:502-585: el header instalado nombra `snd_pcm_mmap_status`, `snd_pcm_mmap_control` y `snd_pcm_sync_ptr` a
+# la variante `__snd_*` (sin el relleno `__pad*` por el endianness) o a la `__snd_*64`, según __SND_STRUCT_TIME64. Medido:
+# asound.h:299-301 lo define sólo con `(__BITS_PER_LONG == 32 && defined(__USE_TIME_BITS64)) || defined __KERNEL__`; en
+# x86_64 de usuario no se cumple ninguna, y el IR (extraído con __KERNEL__) trae los campos de relleno de la variante
+# `__snd_*64` (`__pad1`…, `pad3`), que la de usuario no tiene. El tamaño y el alineamiento de los tres tipos, y el offset
+# de cada campo con nombre en las dos variantes, coinciden.
+* field snd_pcm_mmap_control.__pad1 -- campo de relleno de la variante __snd_pcm_mmap_control64 (asound.h:575-584); el header de usuario no lo tiene
+* field snd_pcm_mmap_control.__pad2 -- campo de relleno de la variante __snd_pcm_mmap_control64 (asound.h:575-584); el header de usuario no lo tiene
+* field snd_pcm_mmap_control.__pad3 -- campo de relleno de la variante __snd_pcm_mmap_control64 (asound.h:575-584); el header de usuario no lo tiene
+* field snd_pcm_mmap_control.__pad4 -- campo de relleno de la variante __snd_pcm_mmap_control64 (asound.h:575-584); el header de usuario no lo tiene
+* field snd_pcm_mmap_status.__pad1 -- campo de relleno de la variante __snd_pcm_mmap_status64 (asound.h:563-572); el header de usuario no lo tiene
+* field snd_pcm_mmap_status.__pad2 -- campo de relleno de la variante __snd_pcm_mmap_status64 (asound.h:563-572); el header de usuario no lo tiene
+* field snd_pcm_mmap_status.pad1 -- el IR (variante __snd_pcm_mmap_status64, asound.h:563-564) lo tiene `__u32` y el header de usuario (__snd_pcm_mmap_status, asound.h:525) `int`: sólo falla el signo, el offset (4) y el tamaño (4) coinciden
+* field snd_pcm_mmap_status.pad3 -- campo de relleno de la variante __snd_pcm_mmap_status64 (asound.h:563-572); el header de usuario no lo tiene
+* field snd_pcm_sync_ptr.pad1 -- campo de __snd_pcm_sync_ptr64 (asound.h:588); la variante de usuario __snd_pcm_sync_ptr (asound.h:540) no lo tiene
+
+# drm/drm.h:361-366: en C++ el header instalado llama `virt` a este campo, porque `virtual` es palabra reservada.
+c++17,c++23 field drm_buf_map.virtual -- en C++ el campo se llama `virt` (drm.h:363); `virtual` no se puede escribir
+
+# linux/stddef.h:38-41: en C++ `__DECLARE_FLEX_ARRAY(T, member)` es `T member[0]` (sizeof(struct{}) es 1 en C++); en C es
+# un struct anónimo con un `struct { } __empty_<member>` y el arreglo flexible. El IR trae el campo `__empty_<member>` de
+# la variante de C; en C++ no existe.
+c++17,c++23 field io_uring_buf_ring.__empty_bufs -- en C++ __DECLARE_FLEX_ARRAY es `T member[0]` y no tiene el struct vacío `__empty_bufs` (stddef.h:38-41)
+c++17,c++23 field io_uring_task_restriction.__empty_restrictions -- en C++ __DECLARE_FLEX_ARRAY es `T member[0]` y no tiene el struct vacío `__empty_restrictions` (stddef.h:38-41)

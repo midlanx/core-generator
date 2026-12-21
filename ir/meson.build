@@ -10,7 +10,8 @@
 # El generador, por dominio (src/):
 #   src/extract  C23 con libclang: lee el kernel y emite un IR por manifiesto (midland-c-ir);
 #   src/merge    Rust: junta la base y las features en un solo IR, cada ítem con su gate (midland-ir-merge);
-#   src/since    Rust: le agrega a cada ítem desde qué versión del kernel existe (midland-ir-since).
+#   src/since    Rust: le agrega a cada ítem desde qué versión del kernel existe (midland-ir-since);
+#   src/oracle   Rust: compara el IR con los headers de la UAPI en C, con clang (midland-ir-oracle: las pruebas 'oraculo').
 # Lo del kernel (kbuild y kernel.config) está en kernel/. Cada paso corre la herramienta propia: make, cargo y clang.
 project('midland-generator', 'c',
   version: files('../VERSION'),
@@ -34,8 +35,8 @@ extraer = get_option('extraer').require(hay_kernel,
 disponibilidad = get_option('disponibilidad').require(extraer,
   error_message: 'la disponibilidad se calcula sobre el IR extraído: falta -Dextraer').allowed()
 
-# El código del generador (src/meson.build): src/extract (C23), src/merge y src/since (Rust). Da `extract`, `merge` y
-# `since`. cargo usa el toolchain fijado de rust-toolchain.toml (el de la raíz del repo).
+# El código del generador (src/meson.build): src/extract (C23), src/merge, src/oracle y src/since (Rust). Da `extract`,
+# `merge`, `oracle` y `since`. cargo usa el toolchain fijado de rust-toolchain.toml (el de la raíz del repo).
 toolchain = ''
 foreach l : fs.read('../rust-toolchain.toml').split('\n')
   if l.startswith('channel')
@@ -71,6 +72,12 @@ foreach m : manifests
     endif
   endforeach
 endforeach
+
+# El script que baja el IR y los headers de una Release (../.github/scripts/ir-de-release.sh), con un curl de mentira y
+# sin red: no pide el kernel.
+test('ir-de-release', find_program('bash'),
+  args: [files('../.github/scripts/test-ir-de-release.sh'), files('../.github/scripts/ir-de-release.sh')],
+  suite: 'scripts', timeout: 120)
 
 if extraer
 # Sólo para extraer del kernel: kbuild (make) y sus scripts.
@@ -128,5 +135,31 @@ if disponibilidad
 else
   ir = ir_merged
 endif
+
+# 5. El oráculo (src/oracle): el IR contra los headers de la UAPI en C que instala el mismo kernel fijado (kernel/meson.build:
+# kernel-headers, el mismo UAPI.headers.tar.zst que se publica), con clang en tres modos. Falla si el IR y los headers
+# divergen (valor de cada constante, ioctl y __NR_, y sizeof, alineación y offsetof de cada tipo y de cada campo, los de
+# los tipos anónimos a través de su padre), salvo las excepciones de src/oracle/excepciones.txt: una por ítem, con su
+# porqué. Los bitfields no se pueden comprobar con clang: el oráculo los lista y falla si no son los de abajo. La prueba
+# de sabotaje altera una constante, un tamaño y un offset del IR y exige que el oráculo vea esos tres y ningún otro.
+bitfields_sin_comprobar = 79
+clang = meson.get_compiler('c').cmd_array()[0]
+oracle_args = [ir.full_path(), kernel_dir / 'headers' / 'include', '--excepciones', files('src/oracle/excepciones.txt'),
+               '--libc', meson.project_source_root() / 'src/oracle/stubs', '--clang', clang,
+               '--bitfields', bitfields_sin_comprobar.to_string()]
+foreach modo : ['c23', 'c++17', 'c++23']
+  test('oraculo ' + modo, oracle,
+    args: oracle_args + ['--modo', modo, '--tu', meson.current_build_dir() / 'oraculo-' + modo.replace('+', 'p') + '.c'],
+    depends: [ir, kernel_headers], suite: 'oraculo', timeout: 600)
+endforeach
+test('oraculo sabotaje', oracle,
+  args: oracle_args + ['--modo', 'c23', '--sabotaje', '--tu', meson.current_build_dir() / 'oraculo-sabotaje.c'],
+  depends: [ir, kernel_headers], suite: 'oraculo', timeout: 600)
+
+# 6. El tarball de los headers (UAPI.headers.tar.zst): rearmado en un directorio temporal da el mismo sha256, y su
+# listado (`tar -t`) es el del árbol instalado.
+test('tarball de headers', find_program('bash'),
+  args: [files('kernel/test-headers-tar.sh'), kernel_dir / 'headers', kernel, headers_tar],
+  depends: [kernel_headers, headers_tar], suite: 'tarball', timeout: 600)
 
 endif

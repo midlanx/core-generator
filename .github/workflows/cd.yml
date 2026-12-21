@@ -179,6 +179,7 @@ jobs:
           [[ "$c" == "$(cut -d' ' -f1 crate.sha256)" ]] || { echo "::error::el .crate ($(cut -d' ' -f1 crate.sha256)) no es el que está en crates.io ($c)"; exit 1; }
           assets=(UAPI.merged.json "$crate" midland-uapi.inputs)
           [[ ! -f UAPI.inputs ]] || assets+=(UAPI.inputs)
+          [[ ! -f UAPI.headers.tar.zst ]] || assets+=(UAPI.headers.tar.zst)
           sha256sum "${assets[@]}" | tee SHA256SUMS
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS -O SHA256SUMS.antes
