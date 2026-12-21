@@ -10,7 +10,8 @@
 # El generador, por dominio (src/):
 #   src/extract  C23 con libclang: lee el kernel y emite un IR por manifiesto (midland-c-ir);
 #   src/merge    Rust: junta la base y las features en un solo IR, cada ítem con su gate (midland-ir-merge);
-#   src/since    Rust: le agrega a cada ítem desde qué versión del kernel existe (midland-ir-since).
+#   src/since    Rust: le agrega a cada ítem desde qué versión del kernel existe (midland-ir-since);
+#   src/oracle   Rust: compara el IR con los headers de la UAPI en C, con clang (midland-ir-oracle: las pruebas 'oraculo').
 # Lo del kernel (kbuild y kernel.config) está en kernel/. Cada paso corre la herramienta propia: make, cargo y clang.
 project('midland-generator', 'c',
   version: files('../VERSION'),
@@ -34,8 +35,8 @@ extraer = get_option('extraer').require(hay_kernel,
 disponibilidad = get_option('disponibilidad').require(extraer,
   error_message: 'la disponibilidad se calcula sobre el IR extraído: falta -Dextraer').allowed()
 
-# El código del generador (src/meson.build): src/extract (C23), src/merge y src/since (Rust). Da `extract`, `merge` y
-# `since`. cargo usa el toolchain fijado de rust-toolchain.toml (el de la raíz del repo).
+# El código del generador (src/meson.build): src/extract (C23), src/merge, src/oracle y src/since (Rust). Da `extract`,
+# `merge`, `oracle` y `since`. cargo usa el toolchain fijado de rust-toolchain.toml (el de la raíz del repo).
 toolchain = ''
 foreach l : fs.read('../rust-toolchain.toml').split('\n')
   if l.startswith('channel')
@@ -128,5 +129,22 @@ if disponibilidad
 else
   ir = ir_merged
 endif
+
+# 5. El oráculo (src/oracle): el IR contra los headers de la UAPI en C que instala el mismo kernel fijado (kernel/meson.build:
+# kernel-headers, el mismo UAPI.headers.tar.zst que se publica), con clang en tres modos. Falla si el IR y los headers
+# divergen (valor de cada constante, ioctl y __NR_, y sizeof, alineación y offsetof de cada tipo), salvo las excepciones
+# de src/oracle/excepciones.txt: una por ítem, con su porqué. La prueba de sabotaje (should_fail) altera una constante,
+# un tamaño y un offset del IR y exige que el oráculo los vea.
+clang = meson.get_compiler('c').cmd_array()[0]
+oracle_args = [ir.full_path(), kernel_dir / 'headers' / 'include', '--excepciones', files('src/oracle/excepciones.txt'),
+               '--libc', meson.project_source_root() / 'src/oracle/stubs', '--clang', clang]
+foreach modo : ['c23', 'c++17', 'c++23']
+  test('oraculo ' + modo, oracle,
+    args: oracle_args + ['--modo', modo, '--tu', meson.current_build_dir() / 'oraculo-' + modo.replace('+', 'p') + '.c'],
+    depends: [ir, kernel_headers], suite: 'oraculo', timeout: 600)
+endforeach
+test('oraculo sabotaje', oracle,
+  args: oracle_args + ['--modo', 'c23', '--sabotaje', '--tu', meson.current_build_dir() / 'oraculo-sabotaje.c'],
+  depends: [ir, kernel_headers], suite: 'oraculo', should_fail: true, timeout: 600)
 
 endif
