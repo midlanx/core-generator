@@ -1,10 +1,11 @@
 #!/bin/bash
-# El IR (UAPI.merged.json) de una GitHub Release de este repo, verificado contra el SHA256SUMS de esa Release.
+# El IR (UAPI.merged.json) y los headers de la UAPI en C (UAPI.headers.tar.zst) de una GitHub Release de este repo,
+# verificados contra el SHA256SUMS de esa Release.
 #
 #   ir-de-release.sh --hash HASH DESTINO   busca, entre las 30 Releases más nuevas, una con un UAPI.inputs cuyo sha256
 #                                          es HASH (el hash de las entradas del IR: ir.yml). Si la hay, deja
-#                                          su UAPI.merged.json y su UAPI.inputs en DESTINO y sale con 0; si no, sale
-#                                          con 3 sin tocar DESTINO. El sha256 de cada asset lo da la API de GitHub
+#                                          su UAPI.merged.json, su UAPI.inputs y su UAPI.headers.tar.zst en DESTINO y sale
+#                                          con 0; si no, sale con 3 sin tocar DESTINO. El sha256 de cada asset lo da la API de GitHub
 #                                          (`digest`): para buscar no baja nada.
 #   ir-de-release.sh --tag vX.Y.Z DESTINO  el IR de esa Release (y su UAPI.inputs, si lo tiene) en DESTINO. Lo usa
 #                                          el CD cuando la Release de VERSION ya existe: su IR ya está publicado y el
@@ -39,17 +40,25 @@ fi
 rel=$(api "releases/tags/$tag")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for a in UAPI.merged.json SHA256SUMS UAPI.inputs; do
+for a in UAPI.merged.json SHA256SUMS UAPI.inputs UAPI.headers.tar.zst; do
   url=$(jq -r --arg n "$a" '.assets[] | select(.name == $n) | .browser_download_url' <<<"$rel")
   if [[ -z "$url" ]]; then
-    [[ "$a" == UAPI.inputs ]] && continue
+    if [[ "$a" == UAPI.inputs ]]; then continue; fi
+    if [[ "$a" == UAPI.headers.tar.zst && "$modo" == --tag ]]; then
+      echo "::warning::la Release $tag no tiene UAPI.headers.tar.zst: es anterior a los headers de la UAPI en C (v0.1.0-rc.1)" >&2
+      continue
+    fi
     echo "::error::la Release $tag no tiene $a" >&2
     exit 1
   fi
   curl -fsSL --retry 3 -o "$tmp/$a" "$url"
 done
-# Cada archivo bajado, contra su línea del SHA256SUMS de la Release (UAPI.inputs no estaba en las Releases viejas).
-(cd "$tmp" && grep -E '  (UAPI\.merged\.json|UAPI\.inputs)$' SHA256SUMS | sha256sum -c --ignore-missing)
+# Cada archivo bajado, contra su línea del SHA256SUMS de la Release (UAPI.inputs y los headers no estaban en las
+# Releases viejas).
+(cd "$tmp" && grep -E '  (UAPI\.merged\.json|UAPI\.inputs|UAPI\.headers\.tar\.zst)$' SHA256SUMS | sha256sum -c --ignore-missing)
+if [[ -f "$tmp/UAPI.headers.tar.zst" ]]; then
+  grep -q '  UAPI\.headers\.tar\.zst$' "$tmp/SHA256SUMS" || { echo "::error::el SHA256SUMS de $tag no tiene los headers" >&2; exit 1; }
+fi
 grep -q '  UAPI\.merged\.json$' "$tmp/SHA256SUMS" || { echo "::error::el SHA256SUMS de $tag no tiene el IR" >&2; exit 1; }
 if [[ "$modo" == --hash ]]; then
   [[ -f "$tmp/UAPI.inputs" && "$(sha256sum <"$tmp/UAPI.inputs" | cut -d' ' -f1)" == "$valor" ]] ||
@@ -58,4 +67,5 @@ fi
 mkdir -p "$destino"
 cp "$tmp/UAPI.merged.json" "$destino/"
 [[ ! -f "$tmp/UAPI.inputs" ]] || cp "$tmp/UAPI.inputs" "$destino/"
+[[ ! -f "$tmp/UAPI.headers.tar.zst" ]] || cp "$tmp/UAPI.headers.tar.zst" "$destino/"
 echo "IR de la Release $tag: sha256 $(sha256sum <"$destino/UAPI.merged.json" | cut -d' ' -f1)"

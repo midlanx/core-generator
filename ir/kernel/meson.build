@@ -22,9 +22,17 @@ syscalls_h = custom_target('syscall_64_tbl.h',
   command: [sh, kernel / 'scripts/syscalltbl.sh', '--abis', 'common,64',
             kernel / 'arch/x86/entry/syscalls/syscall_64.tbl', '@OUTPUT@'],
 )
-# Los headers de la UAPI instalados por kbuild (headers_install): los usa la comparación con clang.
+# Los headers de la UAPI instalados por kbuild (headers_install): los usa la comparación con clang (src/oracle).
 kernel_headers = custom_target('kernel-headers',
   output: 'headers',
   depends: kconfig,
   command: [make, '-s', '-C', kernel, 'O=' + kernel_dir, 'LLVM=1', 'INSTALL_HDR_PATH=' + kernel_dir / 'headers', 'headers_install'],
+)
+# Los mismos headers en un tarball reproducible (kernel/headers-tar.sh): UAPI.headers.tar.zst, lo que se publica al lado
+# del IR. La fecha de cada archivo es la del commit del kernel fijado.
+headers_tar = custom_target('headers-tar',
+  output: 'UAPI.headers.tar.zst',
+  input: kernel_headers,
+  command: [find_program('bash'), files('headers-tar.sh'), '@INPUT@', kernel, '@OUTPUT@'],
+  build_by_default: true,
 )
