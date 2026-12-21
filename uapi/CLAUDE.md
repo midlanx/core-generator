@@ -74,7 +74,7 @@ toml en rust si podemos tenerlo en toml... la parte potente es tomar el IR y rel
   de la uapi. por ahora dejalo aca mientras decidimos".
 
 **El workspace.** En core-uapi no había (William, 2026-12-02: "soy yo al unico que le parece estupido un workspace de un
-solo crate?"): era un solo paquete. En core-generator hay varios paquetes de Rust (ir/src/merge, ir/src/since y este
+solo crate?"): era un solo paquete. En core-generator hay varios paquetes de Rust (ir/src/merge, ir/src/oracle, ir/src/since y este
 generador), así que van en el workspace de la raíz (`../Cargo.toml`), con un solo `Cargo.lock` y el `[profile]` de la
 raíz. El crate (`midland-uapi/`) y cada prueba de `tests/` quedan fuera, cada uno con un `[workspace]` vacío (un
 `exclude` en la raíz no alcanza: están debajo de `uapi/`, que es miembro): cada uno se compila desde su carpeta (o con

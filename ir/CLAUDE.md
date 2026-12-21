@@ -43,13 +43,16 @@ por lenguaje"). Un proyecto Meson en `ir/` con C23 y Rust:
   constante e ioctl (`desde`): es `UAPI.merged.json`, lo que se publica. La parte pura (versiones y tags, la tabla de
   syscalls, las definiciones de un header como texto, el método, el IR) se prueba sin red ni kernel; el adaptador de
   git (`git.rs`), con un repo local (`file://`) en la prueba de punta a punta de `main.rs`.
+- `src/oracle/`: Rust. `midland-ir-oracle` compara el IR con los headers de la UAPI en C (`UAPI.headers.tar.zst`) con
+  clang. Ver "El oráculo", abajo.
 - `manifest/`: `base.manifest` y una feature por manifiesto en `features/` (audio, senales, wayland). **La
   disponibilidad por versión del kernel no es una tabla escrita a mano:** la calcula src/since, sólo para lo que
   piden los manifiestos (lo que está en el IR). Reemplaza a `disponibilidad.tsv` de core-uapi. `smoke.manifest`
   (openat, close, read, write) es el de `-Dsmoke=true`: una extracción de punta a punta rápida en local; el CI ya no
   lo usa (ver `../CLAUDE.md`, el CI).
 - `kernel/`: kbuild (`kernel/meson.build`), `kernel/kernel.config` (allyesconfig con `kernel.config` encima, fuera
-  del árbol, `LLVM=1`) y `kernel/sparse-checkout.sh` (los patrones del kernel en sparse).
+  del árbol, `LLVM=1`), `kernel/sparse-checkout.sh` (los patrones del kernel en sparse) y `kernel/headers-tar.sh` (los
+  headers de `make headers_install` en el tarball reproducible `UAPI.headers.tar.zst`).
 - `linux`: el submódulo del kernel fijado (`update = none`), en `ir/linux`.
 - `extraer.sh`: la extracción que se publica (todos los manifiestos, con `desde`, y sus pruebas), en `build/`. La
   corren el CI y el CD; sus opciones son parte de las entradas del IR.
@@ -74,9 +77,10 @@ meson test -C build --suite extract-integracion          # libclang sobre C escr
 meson test -C build 'unit cexpr' --print-errorlogs       # una sola prueba (nombres: 'unit <x>', 'integracion libclang'…)
 ninja -C build clang-format-check                        # formato (clang-format; `clang-format` lo aplica)
 ninja -C build clang-tidy                                # lint (`clang-tidy-fix` aplica los arreglos)
-cargo fmt --check -p midland-ir-merge -p midland-ir-since
-cargo clippy -p midland-ir-merge -p midland-ir-since --all-targets --locked -- -D warnings
-cargo test -p midland-ir-merge -p midland-ir-since --locked
+meson test -C build --suite oraculo --print-errorlogs    # el IR contra los headers de la UAPI en C (con el kernel)
+cargo fmt --check -p midland-ir-merge -p midland-ir-oracle -p midland-ir-since
+cargo clippy -p midland-ir-merge -p midland-ir-oracle -p midland-ir-since --all-targets --locked -- -D warnings
+cargo test -p midland-ir-merge -p midland-ir-oracle -p midland-ir-since --locked
 CC=clang meson setup build -Ddisponibilidad=disabled     # el IR sin `desde`, sin red
 ```
 
@@ -102,6 +106,9 @@ ASan y UBSan (`meson.build`); la cobertura del CI usa otro builddir con `-Db_san
    identifican por su estructura (`anon_<feature>_<n>` si la base no tiene uno igual). El schema es `midland-uapi/1`.
 4. `midland-ir-since` le agrega la disponibilidad y escribe `build/UAPI.merged.json`, lo que se publica. Con
    `-Ddisponibilidad=disabled` no corre y el paso 3 escribe directo `build/UAPI.merged.json`, sin `desde`.
+5. Los headers de la UAPI en C: `kernel/meson.build` los instala con `make headers_install` (`build/kernel/headers/`) y
+   `kernel/headers-tar.sh` los empaca en `build/kernel/UAPI.headers.tar.zst`, lo que se publica al lado del IR. Y
+   `midland-ir-oracle` compara el IR con ellos (las pruebas `oraculo`, en `meson test`).
 
 **La disponibilidad en el IR** (el contrato que leen los backends; agregarla no cambió el schema: son campos nuevos):
 - `desde` en cada objeto de `syscalls`, `constants` e `ioctls` que entró al kernel **después del piso**: un string
@@ -133,8 +140,8 @@ que dice el IR, falla: el texto y libclang no coinciden.
 
 Es el método de la tabla a mano que reemplaza (`disponibilidad.tsv` de core-uapi: syscall_64.tbl de cada release, los
 headers de la UAPI de cada release, corregido contra el árbol completo de v4.0): medido el 2026-12-03, los 83 ítems
-de la tabla (14 syscalls y 69 ítems) dan lo mismo. Con todos los manifiestos, llevan `desde` 17 de 73 syscalls, 1377
-de 3626 constantes y 93 de 310 ioctls.
+de la tabla (14 syscalls y 69 ítems) dan lo mismo. Con todos los manifiestos, llevan `desde` 17 de 80 syscalls, 1377
+de 3641 constantes y 93 de 310 ioctls (medido el 2026-12-21).
 
 **La historia del kernel** (`src/since/git.rs`): un clon del espejo de GitHub (`torvalds/linux`; git.kernel.org no
 soporta `--filter`) en `build/linux-historia`, con un commit por versión (`--depth 1`) y `--filter=blob:none`; de los
@@ -143,6 +150,14 @@ piso), en un solo pedido. git corre con `GIT_NO_LAZY_FETCH=1`: pedir de a un blo
 uno falla en lugar de bajarlo en silencio. Medido el 2026-12-03 en la máquina de William: desde cero, 64 commits y
 10.109 blobs, ~89 MiB y 13–23 s; con el clon ya bajado, 1,9 s y nada de red. La extracción del CI la calcula siempre
 (`extraer.sh`: `-Ddisponibilidad=enabled`).
+
+**Lo que pide libmidland-c** (2026-12-21): `tgkill`, `sched_getparam`, `sched_setscheduler`, `sched_getscheduler`, `fork`,
+`clock_getres` y `poll` (en `fs/select.c`, un `src` nuevo; la carpeta `fs/` ya estaba en el sparse) y `asm-generic/poll.h`
+(`POLL*` y `struct pollfd`; `asm/poll.h` de x86 es sólo su envoltorio). El IR pasó de 73 a 80 syscalls, de 3.626 a 3.641
+constantes (15 `POLL*`: `POLLFREE` y `POLL_BUSY_LOOP` son `(__force __poll_t)…`, internos del kernel, pero el header
+instalado los deja) y a 336 tipos. **`_NSIG` y `NSIG` no son UAPI de x86_64** y no se piden: `_NSIG` (64) está en
+`asm-generic/signal.h`, que el `asm/signal.h` de x86 no incluye, y en el header interno `arch/x86/include/asm/signal.h`;
+`NSIG` vale 32 bajo `#ifndef __KERNEL__` (el número viejo, sin las señales de tiempo real).
 
 Formato del manifiesto (una directiva por línea, `#` comenta): `src` (.c con syscalls), `syscall` (nombre o patrón con
 `*`), `tu` (.c que aporta las banderas para leer los headers), `header` (sus `#define` enteros, ioctls y
@@ -155,6 +170,72 @@ que va en el IR: el IR se vuelve a extraer.
 En src/extract, lo que se pueda probar sin libclang va en `extract-puro` con su prueba `unit_<x>.c` (TAP, sin
 archivos ni procesos); los adaptadores sólo traducen cursores de libclang a esa parte pura y se prueban en
 `integ_libclang.c` con C escrito en memoria. Las pruebas nuevas se registran en `src/extract/tests/meson.build`.
+
+## Los headers de la UAPI en C y el oráculo
+
+**Una sola UAPI** (William, 2026-12-21; ver `../CLAUDE.md`): C y Rust ven el mismo kernel fijado. La UAPI en C no sale
+del IR: es `make headers_install` del mismo kernel y el mismo commit, y el IR se **verifica** contra ella.
+
+**El tarball** (`kernel/headers-tar.sh`, `UAPI.headers.tar.zst`, con `include/` adentro: `asm`, `asm-generic`, `linux`,
+`drm`, `sound`…). Reproducible: `tar --format=gnu --sort=name --owner=0 --group=0 --numeric-owner --mtime=@<fecha del
+commit del kernel> --mode=u=rwX,g=rX,o=rX`, y `zstd -19 -T1`. Se arma en `meson compile` (la extracción). Medido el
+2026-12-21 (kernel 3dab139d, zstd 1.6.0 de Fedora): 1025 archivos, 1,5 MB, sha256 `16c55ffd…944eb8e`;
+- dos construcciones (borrando `headers/` y el tarball entre medio) dan el mismo sha256;
+- armado con `umask 077`, con todos los archivos con otra fecha (`touch -d 2001-01-01`) y con los permisos cambiados: el
+  mismo sha256;
+- armado desde un kernel en sparse (los patrones de `sparse-checkout.sh` con todos los manifiestos, ~15.380 archivos,
+  checkout del mismo commit): el mismo sha256, así que los patrones alcanzan para `headers_install`;
+- `diff -rq` de cada carpeta (`asm`, `asm-generic`, `cxl`, `drm`, `fwctl`, `linux`, `misc`, `mtd`, `rdma`, `regulator`,
+  `scsi`, `sound`, `video`, `xen`) contra `libc/build/sysroot/include` (lo que instaló la libc): 0 diferencias.
+Los mismos bytes dependen de la versión de zstd (la de Debian en el CI puede no ser la de Fedora): por eso `zstd` es una
+entrada de `UAPI.inputs`. [INFERENCIA] Con otro zstd el sha256 del CI sería otro; el contenido, el mismo. No está medido
+en el CI.
+
+**El oráculo** (`src/oracle`, binario `midland-ir-oracle`; modelo: `../uapi/src/bin/vk_oracle.rs`, el de Vulkan). Lee
+`UAPI.merged.json` y escribe un TU de C con una `static_assert` por línea, y lo compila con `clang -fsyntax-only
+-nostdlibinc -isystem <headers>/include` (`--target=x86_64-unknown-linux-gnu`). Cada aserción lleva en su mensaje el id
+del ítem; los errores de clang se atribuyen a un ítem por el número de línea. Qué compara:
+- **constante:** el valor (con el signo y el ancho del IR: `unsigned long long` o `long long`, incluidos los negativos);
+  si es un `#define` y el modo es C23, también `sizeof` y el signo. Un enumerador (593; el IR lo escribe con su propio
+  nombre en `c`) sólo por valor: su tipo es el del enum en el IR, `int` en C23 y el enum en C++. En C++ tampoco el tipo
+  de los `#define`: una constante de carácter (`'b'`: ELFMAG1, DRM_IOCTL_BASE, DMA_BUF_BASE, SYNC_IOC_MAGIC…, 8) es `char`.
+- **ioctl:** el valor, armado con la codificación de x86_64 (`dir<<30 | size<<16 | tipo<<8 | nr`). Los 13 con parámetros
+  (`EVIOCGNAME(len)`, `EVIOCGBIT(ev, len)`) se llaman con 16 en cada parámetro.
+- **syscall:** `__NR_x == nr` (`asm/unistd.h`).
+- **tipo UAPI con nombre:** `sizeof`, `__alignof__` y `__builtin_offsetof` de cada campo con nombre que no es un
+  bitfield. Se nombra con el `c` del IR (`struct x`, o el typedef: los 6 `Elf32_Dyn`… no necesitan excepción).
+- **Se saltan, y se cuentan:** los tipos con `uapi: false` o de headers que no son de la UAPI (5: `sigset_t`,
+  `linux_dirent64`, `sched_param`, `user_msghdr`, `sockaddr`; sus headers son `include/linux/{dirent,socket,sched}.h` y
+  `arch/x86/include/asm/signal.h`), los tipos anónimos (50), los campos bitfield (56) y los sin nombre (19).
+  **`struct sched_param` no es UAPI** (es de `include/linux/sched.h`): la libc la define ella (`{ int sched_priority; }`).
+- Incluye los headers de origen de cada ítem (`include/uapi/X` → `X`, `arch/x86/include/uapi/asm/X` → `asm/X`).
+- Compila en tres modos: `-std=c23`, `-x c++ -std=c++17` y `-x c++ -std=c++23` (pruebas `oraculo c23`, `oraculo c++17`,
+  `oraculo c++23`, suite `oraculo`). Los headers compilan en los tres, sin errores propios del kernel en C++.
+- **`src/oracle/stubs/`:** headers_install deja `#include <sys/time.h>` (`linux/input.h`, `sound/asound.h`),
+  `<stdlib.h>`, `<time.h>`, `<sys/ioctl.h>` y `<sys/types.h>`: son de libc, y el oráculo compila sin libc. Los stubs
+  tienen sólo `size_t`, `time_t` y que `sys/time.h` incluya `linux/time.h` (que ya define `struct timeval`: en C++ dos
+  definiciones son error). Si un header nuevo de la UAPI pide más, falla el include y se suma ahí.
+
+**Las excepciones** (`src/oracle/excepciones.txt`): `MODOS TIPO NOMBRE -- porqué`, una por ítem. Un ítem que falla sin
+excepción es error; **una excepción que ya no falla también** (y la de un ítem que ya no está en el IR): así no quedan
+excepciones viejas. Como el archivo está en `ir/`, cambiarlo cambia el hash de las entradas del IR. Medido el 2026-12-21
+(IR con los 80 syscalls de este cambio), hay 22 líneas, todas por el contexto kernel/userspace: 11 `SNDRV_PCM_FORMAT_*`
+(sólo existen bajo `SNDRV_LITTLE_ENDIAN`, que define sólo el header interno `include/sound/asound.h`), `input_event.__sec`
+y `__usec` (en usuario es `struct timeval time`; el tamaño, 24, coincide y se comprueba), 7 campos de relleno de
+`snd_pcm_mmap_status`/`_control` y `snd_pcm_sync_ptr.pad1` (el IR trae la variante `__snd_*64` por `__SND_STRUCT_TIME64`;
+[INFERENCIA] porque en el kernel se define), y en C++ `drm_buf_map.virtual` (el header lo llama `virt`: `virtual` es
+palabra reservada). Son las que midió RFC 0008 §3.3 (aquí 11 constantes de sonido, no 12).
+
+**Cifras del oráculo** (2026-12-21, clang 23.1.6, IR de este cambio): C23: 12.029 aserciones sobre 3.641 constantes (593
+enumeradores), 310 ioctls, 80 syscalls y 281 tipos (1.340 campos), en 53 headers, con 21 excepciones; C++17 y C++23:
+5.933 aserciones (sin el tamaño y el signo de las constantes) y 22 excepciones. Cada modo tarda 0,3–0,5 s.
+
+**La prueba de sabotaje** (`oraculo sabotaje`, `should_fail`): `--sabotaje` altera en memoria el IR (`FUTEX_WAKE` + 1,
+`sizeof(struct inotify_event)` + 1 y el offset de `epoll_event.data` + 8) y exige que el oráculo vea **esos tres y
+sólo esos**. Si los ve, sale con 1 (y la prueba, `should_fail`, pasa); si no los ve, sale con 0 y la prueba falla: así un
+oráculo que dejó de mirar no pasa por bueno. Medido: ve los tres. Los tests unitarios de Rust (`cargo test -p
+midland-ir-oracle`, 18) cubren cómo se escribe cada clase de ítem con un IR chico, el parseo de las excepciones, la
+lectura de los errores de clang y de punta a punta con un clang falso.
 
 ## El kernel en sparse
 
