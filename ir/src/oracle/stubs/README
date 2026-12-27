@@ -1,0 +1,5 @@
+Lo mínimo de libc que piden los headers de la UAPI en contexto de usuario. headers_install deja `#include <sys/time.h>`
+(linux/input.h, sound/asound.h) y otros `sys/*` en los headers: son de libc y no de la UAPI, y el oráculo compila sin
+libc (clang -nostdlibinc). Acá va sólo lo que esos includes necesitan para compilar, con el layout de x86_64 (size_t es `unsigned long` y time_t
+`long`). `sys/time.h` incluye linux/time.h y no define su propio `struct timeval`: linux/time.h ya lo define y en C++ dos
+definiciones del mismo struct son un error (en C23 son compatibles). Si un header nuevo de la UAPI pide más, falla el include y se suma acá, con su porqué.

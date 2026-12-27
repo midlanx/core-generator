@@ -59,9 +59,11 @@ jobs:
         run: |
           [[ -n "$ARCHIVOS" ]] || { echo "::error::hashFiles no encontró los archivos del IR"; exit 1; }
           kernel=$(git rev-parse HEAD:ir/linux)
+          zstd=$(zstd --version | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+          [[ -n "$zstd" ]] || { echo "::error::no pude leer la versión de zstd"; exit 1; }
           rutas=$(git ls-files -- ir Cargo.toml Cargo.lock rust-toolchain.toml ':!:ir/linux' ':!:*.md' ':!:**/docs/**' | sha256sum | cut -d' ' -f1)
           mkdir -p ir-hash
-          printf 'llvm %s\nkernel %s\nrutas %s\narchivos %s\n' "$LLVM" "$kernel" "$rutas" "$ARCHIVOS" > ir-hash/UAPI.inputs
+          printf 'llvm %s\nzstd %s\nkernel %s\nrutas %s\narchivos %s\n' "$LLVM" "$zstd" "$kernel" "$rutas" "$ARCHIVOS" > ir-hash/UAPI.inputs
           h=$(sha256sum < ir-hash/UAPI.inputs | cut -d' ' -f1)
           echo "hash=$h" >> "$GITHUB_OUTPUT"
           echo "entradas del IR: $h"
@@ -110,7 +112,7 @@ jobs:
         run: |
           ir/extraer.sh
           mkdir -p ir-out
-          cp ir/build/UAPI.merged.json ir-out/
+          cp ir/build/UAPI.merged.json ir/build/kernel/UAPI.headers.tar.zst ir-out/
 
       - if: steps.release.outputs.hay == 'true' || steps.extraer.conclusion == 'success'
         run: cp ir-hash/UAPI.inputs ir-out/UAPI.inputs
@@ -132,10 +134,18 @@ jobs:
           elif [[ "$DE_RELEASE" == true ]]; then o=release
           else o=extraido; fi
           echo "origen=$o" >> "$GITHUB_OUTPUT"
-          if [[ -z "$RELEASE" ]]; then cmp ir-hash/UAPI.inputs ir-out/UAPI.inputs; fi
+          if [[ -z "$RELEASE" ]]; then
+            cmp ir-hash/UAPI.inputs ir-out/UAPI.inputs
+            [[ -f ir-out/UAPI.headers.tar.zst ]] || { echo "::error::al IR de $o le faltan los headers de la UAPI en C (UAPI.headers.tar.zst)"; exit 1; }
+          fi
           ir=$(sha256sum < ir-out/UAPI.merged.json | cut -d' ' -f1)
           echo "::notice::IR $ir, de: $o (entradas $HASH)"
           { echo "### El IR: \`$ir\`"; echo "De: **$o**."; } >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f ir-out/UAPI.headers.tar.zst ]]; then
+            h=$(sha256sum < ir-out/UAPI.headers.tar.zst | cut -d' ' -f1)
+            echo "::notice::headers de la UAPI en C $h"
+            { echo "### Los headers de la UAPI en C: \`$h\`"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

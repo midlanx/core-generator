@@ -1,0 +1,13 @@
+[package]
+name = "midland-ir-oracle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Compara el IR con los headers de la UAPI en C (headers_install) usando clang: valores, layouts y números de syscall"
+
+[[bin]]
+name = "midland-ir-oracle"
+path = "main.rs"
+
+[dependencies]
+serde_json.workspace = true

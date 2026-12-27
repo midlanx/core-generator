@@ -9,7 +9,9 @@ generadores en un repo, y son pasos del mismo pipeline, con **una sola versión*
 
 1. **`ir/`, el generador del IR** (`ir/CLAUDE.md`): el kernel fijado (`ir/linux`) y los manifiestos
    (`ir/manifest`) → `UAPI.merged.json`, el IR, con la disponibilidad (`desde`) de cada ítem. C23 con libclang
-   (`ir/src/extract`) y Rust (`ir/src/merge`, `ir/src/since`), con Meson (el proyecto es `ir/`).
+   (`ir/src/extract`) y Rust (`ir/src/merge`, `ir/src/since`, `ir/src/oracle`), con Meson (el proyecto es `ir/`).
+   También instala los headers de la UAPI en C (`make headers_install`) del mismo kernel fijado y verifica el IR
+   contra ellos (abajo, "Una sola UAPI").
 2. **`uapi/`, el generador de la UAPI** (`uapi/CLAUDE.md`): el IR → el crate `midland-uapi` (`uapi/midland-uapi`), que
    se publica en crates.io. Rust (`quote`, `syn`, `prettyplease`). No lee el kernel: sólo el IR.
 
@@ -21,10 +23,11 @@ pasó a `ir/` con `git mv` (la historia de cada archivo sigue) y core-uapi entr�
 
 Lo que es de todo el repo, una sola vez:
 - `VERSION`: la única fuente de la versión, `X.Y.Z` o `X.Y.Z-rc.N` (ver abajo).
-- `Cargo.toml` y `Cargo.lock`: el workspace de Rust de los dos generadores (`ir/src/merge`, `ir/src/since` y `uapi`),
+- `Cargo.toml` y `Cargo.lock`: el workspace de Rust de los dos generadores (`ir/src/merge`, `ir/src/oracle`,
+  `ir/src/since` y `uapi`),
   porque son varios paquetes y comparten dependencias. El crate `uapi/midland-uapi` y `uapi/tests/{hello,disponible}`
   quedan fuera (cada uno con un `[workspace]` vacío): el crate no compila hasta que se genera, y las pruebas compilan
-  para el target propio. Meson compila de ahí sólo merge y since (`-p`).
+  para el target propio. Meson compila de ahí sólo merge, oracle y since (`-p`).
 - `rust-toolchain.toml` (1.98.1 con rust-src): rustup lo busca hacia arriba, así que vale en todo el repo, incluidos
   `uapi/midland-uapi` y `uapi/tests/*`; Meson lo lee para el toolchain de cargo. `rustfmt.toml` y `deny.toml` (ninguna
   libc, ni transitiva): de los dos generadores y del crate. Eran iguales en los dos repos.
@@ -34,11 +37,32 @@ Lo que es de todo el repo, una sola vez:
 En `ir/` y no en la raíz: `.clang-format`, `.clang-tidy` y sus `-include` (Meson los busca en la raíz del proyecto, que
 es `ir/`, y sólo hay C ahí), `meson.build` y `meson_options.txt`.
 
+## Una sola UAPI: lo que ven C y Rust sale del mismo kernel
+
+William, 2026-12-21: "una sola UAPI" (lo que ven C y Rust sale del mismo kernel fijado y no puede divergir) "y reusar
+lo que ya tiene la uapi en la libc, y no que la libc sea una duplicación de la uapi + posix". El camino: **la UAPI en C
+se VERIFICA contra el IR, no se genera desde él** (generarla desde el IR queda como mejora futura). Que el sysroot no
+tenga headers de Linux no es un requisito.
+
+- **Los headers en C, en el release** (`UAPI.headers.tar.zst`): `make headers_install` del mismo kernel fijado y el
+  mismo commit que el IR (el target `kernel-headers` de `ir/kernel/meson.build`), en un tarball reproducible con
+  `include/` adentro (`ir/kernel/headers-tar.sh`: orden por nombre, dueño 0, permisos normalizados, fecha de cada archivo
+  = la del commit del kernel, tar en formato gnu, zstd en un hilo). Va por todo el camino del IR: el build
+  (`ir/build/kernel/UAPI.headers.tar.zst`), `ir-out` (la caché y el artifact `ir`), `ir-de-release.sh` y los assets del
+  release con su línea en `SHA256SUMS`. La versión de zstd es una entrada (`zstd vX.Y.Z` en `UAPI.inputs`): con otra
+  versión de zstd los mismos headers dan otros bytes.
+- **El oráculo** (`ir/src/oracle`, `midland-ir-oracle`): compara el IR con esos headers con clang y falla si divergen.
+  Es el que garantiza "no puede divergir". Los detalles y las cifras, en `ir/CLAUDE.md`.
+- **La libc** (`libc/rt`, los overlays y el C de libmidland-c) toma las constantes y los números de syscall de
+  `midland-uapi` (Rust) o incluye el header del kernel (C); si no puede (choque con LLVM libc), la copia queda verificada
+  contra el kernel por un test, con el porqué escrito. Eso vive en el repo de la libc, no acá.
+
 ## El pipeline
 
 ```
 ir/linux + ir/manifest ──ir/extraer.sh──> UAPI.merged.json ──uapi (midland-uapi-rust)──> uapi/midland-uapi/src/gen/
-                                          (+ UAPI.inputs)                                  └─ cargo package ─> .crate
+                         │                (+ UAPI.inputs)                                  └─ cargo package ─> .crate
+                         └─ headers_install ─> UAPI.headers.tar.zst   (el oráculo compara los dos: meson test)
 ```
 
 ```bash
@@ -61,8 +85,8 @@ con `cargo metadata` que el paquete quedó con esa versión. Con 0.0.0 en el rep
 nunca. **Publicar es subir `VERSION` en un PR.**
 
 Una Release por versión, con tag `vX.Y.Z` (sin prefijo; `X.Y.Z-rc.N` es pre-release), con `UAPI.merged.json` (el IR),
-`UAPI.inputs` (sus entradas), `midland-uapi-X.Y.Z.crate`, `midland-uapi.inputs` (las entradas del crate) y
-`SHA256SUMS`. El IR **no** va dentro del crate: el crate lleva `meta::IR_SHA256`, el sha256 del IR del que salió (el
+`UAPI.inputs` (sus entradas), `UAPI.headers.tar.zst` (los headers de la UAPI en C del mismo kernel; v0.1.0-rc.1 no lo
+tiene), `midland-uapi-X.Y.Z.crate`, `midland-uapi.inputs` (las entradas del crate) y `SHA256SUMS`. El IR **no** va dentro del crate: el crate lleva `meta::IR_SHA256`, el sha256 del IR del que salió (el
 de su línea en `SHA256SUMS`).
 
 ## Cada paso, por el hash de su contenido: no reprocesar lo que ya se hizo
@@ -74,7 +98,8 @@ archivo corto, una línea por entrada; el sha256 del archivo es el hash del paso
 trae y no inspiraba confianza).
 
 - **El IR** (`UAPI.inputs`, en `.github/workflows/ir.yml`): `llvm` (la versión del paquete libclang1-23 de
-  apt.llvm.org que se instala: el IR guarda la de libclang en `extractor.libclang`), `kernel` (el commit fijado de
+  apt.llvm.org que se instala: el IR guarda la de libclang en `extractor.libclang`), `zstd` (la versión de zstd: la
+  usa el tarball de los headers), `kernel` (el commit fijado de
   `ir/linux`), `rutas` (el sha256 de `git ls-files` de esos archivos) y `archivos` (`hashFiles()` de `ir/` sin el
   kernel, más `Cargo.toml`, `Cargo.lock` y `rust-toolchain.toml`). Los `.md` y `docs/` no cuentan. Las rutas van
   aparte porque `hashFiles()` mira sólo el contenido, y el IR guarda la ruta de cada manifiesto. Va el `Cargo.lock`
@@ -121,9 +146,13 @@ del PR, sin actions de terceros: la org permite sólo las de GitHub y las verifi
 - `cambios`: `ir=true` si cambia `ir/`, `ir.yml`, las actions `llvm`/`kernel-sparse`, `ir-de-release.sh` o lo común
   (`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `deny.toml`, `ci.yml`);
   `uapi=true` si cambia `uapi/`, `VERSION`, las actions `crate`/`cargo-deny` o lo común. Los `.md` no cuentan.
-- **La etapa del IR** (si `ir`): `ir-rust` (fmt, clippy y test de merge y since), `ir-formato` (clang-format-check),
+- **La etapa del IR** (si `ir`): `ir-rust` (fmt, clippy y test de merge, oracle y since), `ir-formato` (clang-format-check),
   `ir-lint` (clang-tidy; los avisos de clang-tidy 23 quedan como avisos), `ir-pruebas` (matriz: `extract-unit` y
-  `extract-integracion`, con el JUnit como artifact) e `ir-cobertura` (llvm-cov).
+  `extract-integracion`, con el JUnit como artifact) e `ir-cobertura` (llvm-cov). El oráculo contra los headers de C
+  **no corre en los PR**: corre con la extracción (`ir/extraer.sh` llama a `meson test`, que incluye `oraculo` y `tarball`),
+  y el CI no extrae. La extracción está en `.github/workflows/ir.yml`: la corre su disparador `push` a `main` (si cambian
+  las rutas de `ir/`) y el job `ir` del CD (`cd.yml`), y sólo cuando las entradas del IR no están en la caché ni en una
+  Release (lo que se reutiliza ya lo pasó).
 - `ir-extraer` (si `ir` o `uapi`; llama a `ir.yml`): el IR por su hash (caché, Release o extracción), como artifact
   `ir`. Si sólo cambió `uapi/`, sus entradas son las de `main` y el IR sale de la caché de `main` o de una Release, sin
   extraer.
@@ -164,8 +193,8 @@ y el checkout van sin `-q` (el log muestra el progreso), cada intento con `timeo
   `.crate` lleva, vuelve a empaquetar desde el mismo commit y exige el mismo sha256 (cargo package es determinista:
   medido el 2026-12-03, dos empaquetados dan `912dc1fa…`), publica, y compara el sha256 con el `cksum` que crates.io
   registró en su índice: lo publicado es, byte a byte, el `.crate` que se probó.
-- `release`: después de crates.io, el tag `vX.Y.Z` sobre el commit del push y la Release con el IR, `UAPI.inputs`, el
-  `.crate`, `midland-uapi.inputs` y `SHA256SUMS`, con notas generadas. Antes verifica el `.crate` contra el `cksum` de
+- `release`: después de crates.io, el tag `vX.Y.Z` sobre el commit del push y la Release con el IR, `UAPI.inputs`,
+  `UAPI.headers.tar.zst`, el `.crate`, `midland-uapi.inputs` y `SHA256SUMS`, con notas generadas. Antes verifica el `.crate` contra el `cksum` de
   crates.io. Si la Release ya existía, le suma lo que no tiene y reemplaza `SHA256SUMS` por uno con las mismas líneas de
   antes más las nuevas (la línea del IR tiene que ser la misma). **El crate va primero:** una versión publicada en
   crates.io no se puede volver a subir, así que el tag y la Release quedan sólo si crates.io la aceptó.

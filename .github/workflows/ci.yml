@@ -55,9 +55,9 @@ jobs:
             /usr/local/cargo/git
           key: cargo-${{ hashFiles('**/Cargo.lock') }}
       - run: rustup component add rustfmt clippy
-      - run: cargo fmt --check -p midland-ir-merge -p midland-ir-since
-      - run: cargo clippy -p midland-ir-merge -p midland-ir-since --all-targets --locked -- -D warnings
-      - run: cargo test -p midland-ir-merge -p midland-ir-since --locked
+      - run: cargo fmt --check -p midland-ir-merge -p midland-ir-oracle -p midland-ir-since
+      - run: cargo clippy -p midland-ir-merge -p midland-ir-oracle -p midland-ir-since --all-targets --locked -- -D warnings
+      - run: cargo test -p midland-ir-merge -p midland-ir-oracle -p midland-ir-since --locked
 
   ir-formato:
     needs: cambios

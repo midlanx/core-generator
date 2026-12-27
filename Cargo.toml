@@ -1,5 +1,6 @@
 # Los paquetes de Rust de los dos generadores, en un workspace (son varios, con un solo Cargo.lock):
 #   ir/src/merge  junta los IR de cada manifiesto en uno (midland-ir-merge; lo compila Meson, ir/src/meson.build);
+#   ir/src/oracle compara el IR con los headers de la UAPI en C, con clang (midland-ir-oracle; Meson lo corre: ir/meson.build);
 #   ir/src/since  le agrega desde qué versión del kernel existe cada ítem (midland-ir-since; también por Meson);
 #   uapi          el generador de la UAPI: el IR → src/gen/ del crate midland-uapi (midland-uapi-rust).
 # Herramientas del host: compilan para el host, sin el target propio, y no se publican.
@@ -10,7 +11,7 @@
 # están debajo de uapi/, que es miembro, y cargo toma como miembro todo lo que está debajo de un miembro.
 [workspace]
 resolver = "3"
-members = ["ir/src/merge", "ir/src/since", "uapi"]
+members = ["ir/src/merge", "ir/src/oracle", "ir/src/since", "uapi"]
 
 [workspace.dependencies]
 serde_json = "1"
