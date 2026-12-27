@@ -96,6 +96,14 @@ static const char SRC[] =
 	"	if (p.fd < 0)\n"
 	"		return p.fd;\n"
 	"	return fd_publish(&p);\n"
+	"}\n"
+	"long __do_sys_fdzero(struct fd_prepare *p)\n"
+	"{\n"
+	"	return ({ fd_publish(p); 0; });\n"
+	"}\n"
+	"long __do_sys_fdlast(struct fd_prepare *p)\n"
+	"{\n"
+	"	return ({ fd_publish(p); });\n"
 	"}\n";
 
 static CXTranslationUnit parse(CXIndex idx)
@@ -258,14 +266,15 @@ static void syscalls(CXTranslationUnit tu)
 	analysis_t *an = analysis_run(tu);
 	if (!ok(an != nullptr, "el análisis corre"))
 		return;
-	ok(analysis_functions(an) == 9, "nueve funciones definidas");
-	static syscall_t sys[8]; /* como g_sys del extractor: vive hasta el final */
-	const char *names[] = { "foo", "mkfd", "zero", "cast", "err", "missing", "fdadd", "fdpublish" };
-	for (int i = 0; i < 8; i++)
+	ok(analysis_functions(an) == 11, "once funciones definidas");
+	static syscall_t sys[10]; /* como g_sys del extractor: vive hasta el final */
+	const char *names[] = { "foo",     "mkfd",  "zero",      "cast",   "err",
+	                        "missing", "fdadd", "fdpublish", "fdzero", "fdlast" };
+	for (int i = 0; i < 10; i++)
 		sys[i] = (syscall_t){ .name = xstrdup(names[i]), .nr = (unsigned)i, .wanted = true };
 	char err[256];
-	int found = sysfind_tu(tu, an, "/virtual", "t.c", sys, 8, err, sizeof err);
-	is_i64(found, 7, "siete syscalls encontradas en el TU");
+	int found = sysfind_tu(tu, an, "/virtual", "t.c", sys, 10, err, sizeof err);
+	is_i64(found, 9, "nueve syscalls encontradas en el TU");
 	const syscall_t *foo = &sys[0];
 	ok(foo->found && foo->nparams == 5 && strcmp(foo->pname[1], "buf") == 0 && strcmp(foo->src, "t.c") == 0 &&
 	           foo->line == 36,
@@ -292,7 +301,9 @@ static void syscalls(CXTranslationUnit tu)
 	ok(!sys[5].found, "missing no está en el TU");
 	ok(sys[6].ret_fd && !sys[6].ret_other, "fdadd: FD_ADD returns a new fd");
 	ok(sys[7].ret_fd && !sys[7].ret_other, "fdpublish: fd_publish returns a new fd");
-	ok(sysfind_tu(tu, an, "/virtual", "t.c", sys, 8, err, sizeof err) == 0, "lo que ya se encontró no se repite");
+	ok(!sys[8].ret_fd && sys[8].ret_other, "fdzero: publishes an fd but returns 0");
+	ok(sys[9].ret_fd && !sys[9].ret_other, "fdlast: the block ends in fd_publish");
+	ok(sysfind_tu(tu, an, "/virtual", "t.c", sys, 10, err, sizeof err) == 0, "lo que ya se encontró no se repite");
 	analysis_free(an);
 }
 
