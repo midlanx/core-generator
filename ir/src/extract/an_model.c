@@ -47,10 +47,7 @@ static const char *const FD_CREATORS[] = { "get_unused_fd_flags", "fd_install" }
 
 /* Funciones externas cuyo VALOR DE RETORNO es un fd nuevo (o un error negativo). */
 static const char *const FD_RETURNERS[] = {
-	"get_unused_fd_flags",
-	"anon_inode_getfd",
-	"anon_inode_getfd_secure",
-	"receive_fd",
+	"get_unused_fd_flags", "anon_inode_getfd", "anon_inode_getfd_secure", "receive_fd", "fd_publish",
 };
 /* Funciones cuyo valor de retorno es un código de error. */
 static const char *const ERR_RETURNERS[] = { "PTR_ERR" };

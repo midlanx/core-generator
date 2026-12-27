@@ -78,7 +78,33 @@ static const char SRC[] =
 	"}\n"
 	"#define __m_t m_t\n"
 	"struct __m_t { int x; };\n"
-	"typedef struct __attribute__((aligned(8))) { int y; } aligned_anon_t;\n";
+	"typedef struct __attribute__((aligned(8))) { int y; } aligned_anon_t;\n"
+	"struct fd_prepare { int fd; void *file; };\n"
+	"static inline int fd_publish(const struct fd_prepare *fdf)\n"
+	"{\n"
+	"	fd_install(fdf->fd, fdf->file);\n"
+	"	return fdf->fd;\n"
+	"}\n"
+	"long __do_sys_fdadd(unsigned flags)\n"
+	"{\n"
+	"	return ({ struct fd_prepare p = { get_unused_fd_flags(flags), 0 }; p.fd < 0 ? p.fd : fd_publish(&p); "
+	"});\n"
+	"}\n"
+	"long __do_sys_fdpublish(unsigned flags)\n"
+	"{\n"
+	"	struct fd_prepare p = { get_unused_fd_flags(flags), 0 };\n"
+	"	if (p.fd < 0)\n"
+	"		return p.fd;\n"
+	"	return fd_publish(&p);\n"
+	"}\n"
+	"long __do_sys_fdzero(struct fd_prepare *p)\n"
+	"{\n"
+	"	return ({ fd_publish(p); 0; });\n"
+	"}\n"
+	"long __do_sys_fdlast(struct fd_prepare *p)\n"
+	"{\n"
+	"	return ({ fd_publish(p); });\n"
+	"}\n";
 
 static CXTranslationUnit parse(CXIndex idx)
 {
@@ -240,14 +266,15 @@ static void syscalls(CXTranslationUnit tu)
 	analysis_t *an = analysis_run(tu);
 	if (!ok(an != nullptr, "el análisis corre"))
 		return;
-	ok(analysis_functions(an) == 6, "seis funciones definidas");
-	static syscall_t sys[6]; /* como g_sys del extractor: vive hasta el final */
-	const char *names[] = { "foo", "mkfd", "zero", "cast", "err", "missing" };
-	for (int i = 0; i < 6; i++)
+	ok(analysis_functions(an) == 11, "once funciones definidas");
+	static syscall_t sys[10]; /* como g_sys del extractor: vive hasta el final */
+	const char *names[] = { "foo",     "mkfd",  "zero",      "cast",   "err",
+	                        "missing", "fdadd", "fdpublish", "fdzero", "fdlast" };
+	for (int i = 0; i < 10; i++)
 		sys[i] = (syscall_t){ .name = xstrdup(names[i]), .nr = (unsigned)i, .wanted = true };
 	char err[256];
-	int found = sysfind_tu(tu, an, "/virtual", "t.c", sys, 6, err, sizeof err);
-	is_i64(found, 5, "cinco syscalls encontradas en el TU");
+	int found = sysfind_tu(tu, an, "/virtual", "t.c", sys, 10, err, sizeof err);
+	is_i64(found, 9, "nueve syscalls encontradas en el TU");
 	const syscall_t *foo = &sys[0];
 	ok(foo->found && foo->nparams == 5 && strcmp(foo->pname[1], "buf") == 0 && strcmp(foo->src, "t.c") == 0 &&
 	           foo->line == 36,
@@ -272,7 +299,11 @@ static void syscalls(CXTranslationUnit tu)
 	ok(!sys[3].ret_fd && sys[3].ret_other, "cast: `?: -14 : 0` es error u otra cosa");
 	ok(!sys[4].ret_fd && !sys[4].ret_other, "err: una variable asignada con PTR_ERR sólo devuelve errores");
 	ok(!sys[5].found, "missing no está en el TU");
-	ok(sysfind_tu(tu, an, "/virtual", "t.c", sys, 6, err, sizeof err) == 0, "lo que ya se encontró no se repite");
+	ok(sys[6].ret_fd && !sys[6].ret_other, "fdadd: FD_ADD returns a new fd");
+	ok(sys[7].ret_fd && !sys[7].ret_other, "fdpublish: fd_publish returns a new fd");
+	ok(!sys[8].ret_fd && sys[8].ret_other, "fdzero: publishes an fd but returns 0");
+	ok(sys[9].ret_fd && !sys[9].ret_other, "fdlast: the block ends in fd_publish");
+	ok(sysfind_tu(tu, an, "/virtual", "t.c", sys, 10, err, sizeof err) == 0, "lo que ya se encontró no se repite");
 	analysis_free(an);
 }
 

@@ -249,6 +249,28 @@ static bool calls(CXCursor tree, const char *callee)
 	return r.hit;
 }
 
+static enum CXChildVisitResult last_cb(CXCursor c, CXCursor parent, CXClientData d)
+{
+	(void)parent;
+	*(CXCursor *)d = c;
+	return CXChildVisit_Continue;
+}
+
+/* ({ ...; value; }): whether `value` calls `callee`. */
+static bool block_value_calls(CXCursor stmt_expr, const char *callee)
+{
+	CXCursor block = clang_getNullCursor(), value = clang_getNullCursor();
+	clang_visitChildren(stmt_expr, last_cb, &block);
+	if (clang_Cursor_isNull(block))
+		return false;
+	clang_visitChildren(block, last_cb, &value);
+	if (clang_Cursor_isNull(value))
+		return false;
+	refctx_t r = { .callee = callee };
+	calls_cb(value, block, &r); /* the value itself can be the call */
+	return r.hit || calls(value, callee);
+}
+
 static void body_visit(bodyctx_t *ctx, CXCursor c)
 {
 	switch (clang_getCursorKind(c)) {
@@ -408,8 +430,8 @@ static int translate(bodyctx_t *ctx, CXCursor e)
 		return n;
 	}
 	case CXCursor_StmtExpr:
-		/* FD_ADD / fd_publish: un bloque ({ ... fd_install(...) ... }) devuelve el fd. */
-		return an_leaf(f, calls(e, "fd_install") ? AN_FD : AN_OTHER);
+		/* FD_ADD: the value of the block is its last expression, `fd < 0 ? fd : fd_publish(...)`. */
+		return an_leaf(f, block_value_calls(e, "fd_publish") ? AN_FD : AN_OTHER);
 	case CXCursor_ConditionalOperator: {
 		int a = translate(ctx, child_at(e, 1));
 		int b = translate(ctx, child_at(e, 2));

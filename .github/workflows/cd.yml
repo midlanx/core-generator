@@ -3,7 +3,8 @@ name: cd
 on:
   push:
     branches: [main]
-    paths: [VERSION, .github/workflows/cd.yml]
+    # ir/ and uapi/ too: an unpublished VERSION goes out with what was just merged.
+    paths: [VERSION, .github/workflows/cd.yml, 'ir/**', 'uapi/**']
   workflow_dispatch:
 
 permissions:

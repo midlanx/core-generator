@@ -1,11 +1,11 @@
 //! Desde qué versión del kernel existe cada ítem, sobre la historia ya leída (sin git ni red: eso es git.rs).
 //!
-//! La historia es una foto por release, del piso (v4.0) al kernel fijado. Un ítem existe en una foto si:
+//! La historia es una foto por release, del piso (v4.0) al kernel leído. Un ítem existe en una foto si:
 //! - syscall: está en la tabla de x86_64 (`syscall_64.tbl`);
 //! - constante o ioctl: su header (el del IR) lo define, o lo define algún otro header de la UAPI de esa foto con el
 //!   mismo cuerpo que en la foto siguiente (se movió de header: input-event-codes.h salió de input.h en v4.4).
 //!
-//! `desde` es la primera foto de la racha que termina en el kernel fijado: si un ítem se sacó y volvió, cuenta desde
+//! `desde` es la primera foto de la racha que termina en el kernel leído: si un ítem se sacó y volvió, cuenta desde
 //! que volvió. Si la racha llega al piso, no tiene `desde`: Midland soporta Linux desde el piso.
 //!
 //! La corrección del piso: si la racha corta después del piso, pero en el piso el ítem ya estaba definido con el mismo
@@ -58,7 +58,7 @@ fn shares(a: &[String], b: &[String]) -> bool {
     a.iter().any(|x| b.contains(x))
 }
 
-/// Las fotos, de la del piso a la del kernel fijado, y el árbol de headers entero del piso.
+/// Las fotos, de la del piso a la del kernel leído, y el árbol de headers entero del piso.
 pub struct History {
     snapshots: Vec<Snapshot>,
     floor_tree: Defs,
@@ -92,7 +92,7 @@ impl History {
     pub fn syscall(&self, name: &str) -> Result<Option<Version>, String> {
         if !self.pinned().syscalls.contains(name) {
             return Err(format!(
-                "la syscall {name} no está en la tabla de x86_64 del kernel fijado ({})",
+                "la syscall {name} no está en la tabla de x86_64 del kernel leído ({})",
                 self.pinned().version
             ));
         }
@@ -108,7 +108,7 @@ impl History {
         let pinned = self.pinned();
         let Some(mut bodies) = pinned.headers.get(header).and_then(|d| d.get(name)).cloned() else {
             return Err(format!(
-                "{name} no está definido en {header} del kernel fijado ({}), y el IR lo saca de ahí",
+                "{name} no está definido en {header} del kernel leído ({}), y el IR lo saca de ahí",
                 pinned.version
             ));
         };

@@ -1,6 +1,6 @@
-# auto: si está el kernel fijado (linux/), lo extrae y emite el IR; si no, sólo compila el frontend, tools/ y sus
+# auto: si está el kernel leído (linux/), lo extrae y emite el IR; si no, sólo compila el frontend, tools/ y sus
 # pruebas (lo que hace el CI). enabled: el kernel es obligatorio. disabled: nunca lo toca.
-option('extraer', type: 'feature', value: 'auto', description: 'extraer del kernel fijado y emitir el IR')
+option('extraer', type: 'feature', value: 'auto', description: 'extraer del kernel leído y emitir el IR')
 # El `desde` de cada ítem (src/since): pide red, porque lee la historia del kernel del espejo de GitHub. auto: siempre
 # que se extrae. enabled: lo que usa el CD (el IR publicado lo trae siempre). disabled: el IR sin `desde`, sin red.
 option('disponibilidad', type: 'feature', value: 'auto',

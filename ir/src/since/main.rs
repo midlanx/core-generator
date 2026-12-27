@@ -86,21 +86,21 @@ fn run(a: &Args) -> Result<(), String> {
     let rev = ir["kernel"]["rev"]
         .as_str()
         .filter(|r| r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or("el IR no trae el commit del kernel fijado (kernel.rev)")?
+        .ok_or("el IR no trae el commit del kernel leído (kernel.rev)")?
         .to_string();
     let (names, item_headers) = ir::requested(&ir)?;
 
     let repo = git::Repo::open_or_init(&a.history, &a.remote)?;
     let bytes0 = repo.pack_bytes()?;
 
-    // El kernel fijado: su versión sale de su Makefile.
+    // El kernel leído: su versión sale de su Makefile.
     let mut new_commits = repo.fetch_commits(&[], &rev)?;
     let mk = repo.ls_tree(&rev, &["Makefile"])?;
-    let mk_oid = mk.get("Makefile").ok_or("el kernel fijado no tiene Makefile")?;
+    let mk_oid = mk.get("Makefile").ok_or("el kernel leído no tiene Makefile")?;
     fetch_missing(&repo, &[mk_oid.as_str()])?;
     let mk = repo.read_blobs(&[mk_oid.as_str()])?;
     let pinned = version::from_makefile(&String::from_utf8_lossy(&mk[mk_oid]))
-        .ok_or("el Makefile del kernel fijado no dice VERSION y PATCHLEVEL")?;
+        .ok_or("el Makefile del kernel leído no dice VERSION y PATCHLEVEL")?;
 
     // Los releases del piso al fijado.
     let releases = version::release_tags(&repo.ls_remote_tags()?, FLOOR, pinned);
@@ -356,7 +356,7 @@ mod tests {
             assert_eq!(since("constants", 0), None);
             assert_eq!(since("constants", 1), Some(json!("4.1")));
             assert_eq!(since("constants", 2), None, "en el piso estaba en un header interno");
-            assert_eq!(since("constants", 3), Some(json!("4.2")), "nuevo en el kernel fijado");
+            assert_eq!(since("constants", 3), Some(json!("4.2")), "nuevo en el kernel leído");
             assert_eq!(
                 out["disponibilidad"],
                 json!({"piso": "4.0", "versiones": ["4.0", "4.1", "4.2"]})

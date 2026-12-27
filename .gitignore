@@ -3,6 +3,8 @@
 build/
 builddir/
 build-*/
+# The Linux release that ir/kernel/fetch.sh downloads
+/ir/linux/
 # Rust
 target/
 **/*.rs.bk
