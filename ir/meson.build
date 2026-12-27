@@ -1,9 +1,9 @@
-# El generador del IR (ir/ de core-generator): lee el kernel fijado (el submódulo ir/linux) según los manifiestos
+# El generador del IR (ir/ de core-generator): lee el kernel leído (ir/linux, el último Linux publicado) según los manifiestos
 # (manifest/) y emite el IR, que consume el generador de la UAPI (../uapi: el crate midland-uapi). Sólo se procesa lo
 # que piden los manifiestos. El proyecto Meson es ir/; la versión (../VERSION), el toolchain de Rust
 # (../rust-toolchain.toml) y el workspace de Cargo (../Cargo.toml) son de la raíz del repo, compartidos con uapi/.
 #
-#   git submodule update --init --checkout --depth 1 ir/linux   # el kernel fijado (desde la raíz del repo)
+#   ir/kernel/fetch.sh   # el último Linux publicado, en ir/linux (desde la raíz del repo)
 #   cd ir && CC=clang meson setup build && meson compile -C build   # el IR: ir/build/UAPI.merged.json
 #   meson test -C build                                         # las pruebas
 #
@@ -30,7 +30,7 @@ fs = import('fs')
 kernel = meson.project_source_root() / 'linux'
 hay_kernel = fs.is_file(kernel / 'Makefile')
 extraer = get_option('extraer').require(hay_kernel,
-  error_message: 'falta el kernel fijado en ir/linux/: git submodule update --init --checkout --depth 1 ir/linux').allowed()
+  error_message: 'ir/linux/ is missing: run ir/kernel/fetch.sh').allowed()
 # La disponibilidad (`desde`) sólo tiene sentido sobre un IR extraído; con auto, va siempre que se extrae.
 disponibilidad = get_option('disponibilidad').require(extraer,
   error_message: 'la disponibilidad se calcula sobre el IR extraído: falta -Dextraer').allowed()
@@ -87,7 +87,7 @@ sh = find_program('sh')
 nproc = run_command('nproc', check: true).stdout().strip()
 rev = run_command('git', '-C', kernel, 'rev-parse', 'HEAD', check: true).stdout().strip()
 
-# 1. kbuild: el kernel fijado configurado (allyesconfig, con kernel.config encima) fuera del árbol, en build/kernel.
+# 1. kbuild: el kernel leído configurado (allyesconfig, con kernel.config encima) fuera del árbol, en build/kernel.
 subdir('kernel')
 
 # 2. src/extract sobre el kernel: un IR (JSON) por manifiesto.
@@ -136,7 +136,7 @@ else
   ir = ir_merged
 endif
 
-# 5. El oráculo (src/oracle): el IR contra los headers de la UAPI en C que instala el mismo kernel fijado (kernel/meson.build:
+# 5. El oráculo (src/oracle): el IR contra los headers de la UAPI en C que instala el mismo kernel leído (kernel/meson.build:
 # kernel-headers, el mismo UAPI.headers.tar.zst que se publica), con clang en tres modos. Falla si el IR y los headers
 # divergen (valor de cada constante, ioctl y __NR_, y sizeof, alineación y offsetof de cada tipo y de cada campo, los de
 # los tipos anónimos a través de su padre), salvo las excepciones de src/oracle/excepciones.txt: una por ítem, con su

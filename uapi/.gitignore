@@ -3,9 +3,6 @@
 # ─────────────────────────────────────────────────────────────
 
 # ── Kernel de Linux ──
-# /linux es un SUBMÓDULO: el repo versiona solo el hash del commit de referencia,
-# nunca el contenido. Se obtiene con 'just kernel'. No ignorar /linux acá:
-# git trata el submódulo como un gitlink y un ignore lo rompe.
 /vendor/linux/
 /third_party/linux/
 /kernel/linux/

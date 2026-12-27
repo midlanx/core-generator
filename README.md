@@ -2,7 +2,7 @@
 
 La UAPI de Linux para Midland, en dos pasos de un mismo pipeline, con una sola versión (`VERSION`):
 
-1. **[`ir/`](ir/), el generador del IR.** Lee el kernel de Linux fijado con libclang, sólo lo que piden los
+1. **[`ir/`](ir/), el generador del IR.** Lee el último Linux publicado (`ir/kernel/fetch.sh`) con libclang, sólo lo que piden los
    manifiestos (las syscalls, ioctls, constantes y structs que usa la plataforma), y escribe el **IR**
    (`UAPI.merged.json`): un JSON versionado, con cada ítem marcado con la feature que lo pide y la versión del kernel
    desde la que existe.

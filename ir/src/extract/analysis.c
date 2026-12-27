@@ -408,8 +408,8 @@ static int translate(bodyctx_t *ctx, CXCursor e)
 		return n;
 	}
 	case CXCursor_StmtExpr:
-		/* FD_ADD / fd_publish: un bloque ({ ... fd_install(...) ... }) devuelve el fd. */
-		return an_leaf(f, calls(e, "fd_install") ? AN_FD : AN_OTHER);
+		/* FD_ADD and fd_publish as macros: the block installs the fd and returns it. */
+		return an_leaf(f, calls(e, "fd_install") || calls(e, "fd_publish") ? AN_FD : AN_OTHER);
 	case CXCursor_ConditionalOperator: {
 		int a = translate(ctx, child_at(e, 1));
 		int b = translate(ctx, child_at(e, 2));

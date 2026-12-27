@@ -1,4 +1,4 @@
-//! Las versiones del kernel: `MAYOR.MENOR`, los tags de release (`vX.Y`) y la versión del kernel fijado (su Makefile).
+//! Las versiones del kernel: `MAYOR.MENOR`, los tags de release (`vX.Y`) y la versión del kernel leído (su Makefile).
 
 use std::fmt;
 
@@ -39,7 +39,7 @@ fn number(s: &str) -> Option<u32> {
     s.parse().ok()
 }
 
-/// La versión del Makefile de la raíz del kernel: `VERSION = 7` y `PATCHLEVEL = 2`. El kernel fijado puede ser un -rc
+/// La versión del Makefile de la raíz del kernel: `VERSION = 7` y `PATCHLEVEL = 2`. El kernel leído puede ser un -rc
 /// (`EXTRAVERSION = -rc4`): cuenta como la versión a la que va a llegar, 7.2.
 pub fn from_makefile(text: &str) -> Option<Version> {
     let var = |name: &str| {
@@ -51,7 +51,7 @@ pub fn from_makefile(text: &str) -> Option<Version> {
     Some(Version::new(var("VERSION")?, var("PATCHLEVEL")?))
 }
 
-/// Los releases desde `floor` (incluido) hasta `pinned` (excluido: el kernel fijado se lee por su commit, no por su
+/// Los releases desde `floor` (incluido) hasta `pinned` (excluido: el kernel leído se lee por su commit, no por su
 /// tag), ordenados, a partir de la salida de `git ls-remote --tags`.
 pub fn release_tags(ls_remote: &str, floor: Version, pinned: Version) -> Vec<Version> {
     let mut v: Vec<Version> = ls_remote

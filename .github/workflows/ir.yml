@@ -23,7 +23,6 @@ on:
       - rust-toolchain.toml
       - .github/workflows/ir.yml
       - .github/actions/llvm/**
-      - .github/actions/kernel-sparse/**
       - .github/scripts/ir-de-release.sh
   workflow_dispatch:
 
@@ -55,13 +54,16 @@ jobs:
       - id: hash
         env:
           LLVM: ${{ steps.llvm.outputs.version }}
-          ARCHIVOS: ${{ hashFiles('ir/**', '!ir/linux/**', '!ir/build*/**', '!**/*.md', '!**/docs/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+          ARCHIVOS: ${{ hashFiles('ir/**', '!ir/build*/**', '!**/*.md', '!**/docs/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
         run: |
           [[ -n "$ARCHIVOS" ]] || { echo "::error::hashFiles no encontró los archivos del IR"; exit 1; }
-          kernel=$(git rev-parse HEAD:ir/linux)
+          read -r tag kernel <<< "$(ir/kernel/latest.sh)"
+          [[ "$kernel" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve the latest Linux release"; exit 1; }
+          echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
+          echo "::notice::Linux $tag ($kernel)"
           zstd=$(zstd --version | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)
           [[ -n "$zstd" ]] || { echo "::error::no pude leer la versión de zstd"; exit 1; }
-          rutas=$(git ls-files -- ir Cargo.toml Cargo.lock rust-toolchain.toml ':!:ir/linux' ':!:*.md' ':!:**/docs/**' | sha256sum | cut -d' ' -f1)
+          rutas=$(git ls-files -- ir Cargo.toml Cargo.lock rust-toolchain.toml ':!:*.md' ':!:**/docs/**' | sha256sum | cut -d' ' -f1)
           mkdir -p ir-hash
           printf 'llvm %s\nzstd %s\nkernel %s\nrutas %s\narchivos %s\n' "$LLVM" "$zstd" "$kernel" "$rutas" "$ARCHIVOS" > ir-hash/UAPI.inputs
           h=$(sha256sum < ir-hash/UAPI.inputs | cut -d' ' -f1)
@@ -98,17 +100,14 @@ jobs:
           fi
 
       - if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true' && steps.release.outputs.hay != 'true'
-        timeout-minutes: 25
-        uses: ./.github/actions/kernel-sparse
-        with:
-          manifiestos: ir/manifest/base.manifest ir/manifest/features/*.manifest
-      - if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true' && steps.release.outputs.hay != 'true'
         uses: ./.github/actions/llvm
         with:
           extra: lld-23 make flex bison bc libelf-dev libssl-dev python3 rsync
           version: ${{ steps.llvm.outputs.version }}
       - id: extraer
         if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true' && steps.release.outputs.hay != 'true'
+        env:
+          KERNEL_COMMIT: ${{ steps.hash.outputs.kernel }}
         run: |
           ir/extraer.sh
           mkdir -p ir-out

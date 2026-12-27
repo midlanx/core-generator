@@ -1,4 +1,4 @@
-/* midland-c-ir — el frontend del generador: lee el kernel fijado con libclang (C23) y emite el IR.
+/* midland-c-ir — el frontend del generador: lee el kernel leído con libclang (C23) y emite el IR.
  *
  * Lee el kernel con su propio tooling y emite UAPI.json: la información, no la
  * implementación. Fuentes:

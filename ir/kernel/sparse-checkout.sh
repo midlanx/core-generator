@@ -1,6 +1,6 @@
 #!/bin/bash
-# Imprime los patrones del sparse checkout del kernel fijado (sintaxis de .gitignore, modo no-cone) para los manifiestos
-# que se pasan. Los usa la extracción del CI y del CD (.github/actions/kernel-sparse): con todos los manifiestos baja
+# Imprime los patrones del sparse checkout del kernel leído (sintaxis de .gitignore, modo no-cone) para los manifiestos
+# que se pasan. Los usa kernel/fetch.sh: con todos los manifiestos baja
 # ~15.400 archivos del kernel en lugar de ~94.900.
 #
 # Medido el 2026-12-02 con strace sobre la extracción completa (kbuild, src/extract y src/merge, en la imagen del CI):

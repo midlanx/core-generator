@@ -166,7 +166,7 @@ exclude DRM_IOR
 exclude DRM_IOW
 exclude DRM_IOWR
 
-# DRM: los ioctls que el kernel fijado ya no atiende. Están en drm.h, pero no tienen entrada en la
+# DRM: los ioctls que el kernel leído ya no atiende. Están en drm.h, pero no tienen entrada en la
 # tabla de drivers/gpu/drm/drm_ioctl.c:645-747 (DRI1 legado: mapas, buffers, contextos, AGP,
 # scatter-gather, lock, DMA), o la entrada es drm_noop/drm_invalid_op. Llamarlos no hace nada o da
 # EINVAL: no se emiten.
