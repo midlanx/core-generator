@@ -25,10 +25,12 @@ syscalls_h = custom_target('syscall_64_tbl.h',
 # Los headers de la UAPI instalados por kbuild (headers_install): los usa la comparación con clang (src/oracle). Se instalan de
 # cero (kernel/headers-install.sh borra headers/ antes: headers_install usa rsync sin --delete) y dependen del commit del
 # kernel fijado: cambiar ir/linux (HEAD de su gitdir) los vuelve a instalar.
+# Van después de kernel-objs, nunca a la vez: allyesconfig prende CONFIG_HEADERS_INSTALL, así que el `prepare` de
+# kernel-objs también arma usr/include en el mismo O=, y dos make juntos se pisan los .h.tmp ("unifdef: can't open").
 kernel_head = run_command('git', '-C', kernel, 'rev-parse', '--absolute-git-dir', check: true).stdout().strip() / 'HEAD'
 kernel_headers = custom_target('kernel-headers',
   output: 'headers',
-  depends: kconfig,
+  depends: [kconfig, kernel_objs],
   depend_files: kernel_head,
   command: [find_program('bash'), files('headers-install.sh'), kernel, kernel_dir, kernel_dir / 'headers'],
 )
