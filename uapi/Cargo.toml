@@ -19,7 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1"
 # Las features que declara midland-uapi/Cargo.toml, para compararlas con las del IR.
-toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
 # El crate se arma como tokens de Rust (quote), se valida como un archivo de Rust (syn) y se escribe formateado
 # (prettyplease): el generador no escribe Rust como texto.
 proc-macro2 = "1"
