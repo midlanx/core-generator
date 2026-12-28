@@ -1,0 +1,17 @@
+# Feature `fs` of midland-uapi: file metadata, extended attributes and timestamps. Format: see manifest/base.manifest.
+
+# ── Syscalls ──────────────────────────────────────────────────────────────
+src fs/stat.c                         # statx
+syscall statx sondeo 0 0 0 0x80000000 0       # STATX__RESERVED
+src fs/xattr.c                        # *xattrat
+syscall setxattrat sondeo 0 0 0 0 0 0         # usize = 0
+syscall getxattrat sondeo 0 0 0 0 0 0
+syscall listxattrat sondeo 0 0 0xffffffff 0 0 # invalid at_flags
+src fs/utimes.c                       # utimensat
+syscall utimensat
+
+# ── Headers ───────────────────────────────────────────────────────────────
+tu fs/stat.c                          # linux/stat.h
+tu fs/xattr.c                         # linux/xattr.h
+header include/uapi/linux/stat.h              # struct statx, STATX_*, S_IF*
+header include/uapi/linux/xattr.h             # struct xattr_args, XATTR_CREATE, XATTR_REPLACE

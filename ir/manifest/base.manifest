@@ -62,6 +62,8 @@ syscall exit_group        # termina el proceso
 syscall gettid
 syscall futex             # Mutex y join (CLONE_CHILD_CLEARTID)
 syscall futex_waitv sondeo 0 0 0 0 0  # esperar varios futex a la vez
+syscall futex_wait sondeo 0 0 0 0xffffffff 0 0  # futex2: absolute deadline on a chosen clock
+syscall futex_wake sondeo 0 0 0 0xffffffff
 syscall rseq sondeo 0 0 0 0  # datos por CPU
 syscall mmap              # pilas, TLS y el asignador de Midland
 syscall munmap

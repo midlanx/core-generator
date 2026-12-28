@@ -1,4 +1,4 @@
-//! El generador sobre un IR de ejemplo (fixture-v1.json: 7 syscalls, 2 tipos, 20 constantes, 6 ioctls, las 3 features
+//! El generador sobre un IR de ejemplo (fixture-v1.json: 7 syscalls, 2 tipos, 20 constantes, 6 ioctls, las 4 features
 //! y la disponibilidad): rellena una copia del crate (midland-uapi/ sin src/gen/), el crate compila, y lo que escribió
 //! dice lo que el IR pide. También, que falle ruidoso cuando el IR y el crate no encajan. No necesita el kernel.
 use serde_json::Value;

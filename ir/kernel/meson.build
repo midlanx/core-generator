@@ -18,6 +18,8 @@ kernel_objs = custom_target('kernel-objs',
 kernel_cc = custom_target('kernel-compile-commands',
   output: 'compile_commands.json',
   input: kernel_objs,
+  # objs.log keeps its mtime when its content does not change, so it cannot tell that a manifest added files.
+  depend_files: [kernel_head] + manifest_files,
   command: [python, kernel / 'scripts/clang-tools/gen_compile_commands.py', '-d', kernel_dir, '-o', '@OUTPUT@'],
 )
 syscalls_h = custom_target('syscall_64_tbl.h',

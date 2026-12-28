@@ -19,6 +19,14 @@
    "items": {}
   },
   {
+   "name": "fs",
+   "manifest": {
+    "path": "../manifest/features/fs.manifest",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000003"
+   },
+   "items": {}
+  },
+  {
    "name": "senales",
    "manifest": {
     "path": "../manifest/features/senales.manifest",
