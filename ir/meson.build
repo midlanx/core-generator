@@ -52,7 +52,7 @@ if get_option('smoke')
   features = ['wayland']
 else
   base = 'manifest/base.manifest'
-  features = ['audio', 'senales', 'wayland']
+  features = ['audio', 'fs', 'senales', 'wayland']
 endif
 
 # Los .c del kernel que nombran los manifiestos (`src` y `tu`): src/extract los lee con las banderas reales de kbuild.
@@ -60,6 +60,7 @@ manifests = [base]
 foreach f : features
   manifests += 'manifest/features/' + f + '.manifest'
 endforeach
+manifest_files = files(manifests)
 objs = []
 foreach m : manifests
   foreach l : fs.read(m).split('\n')

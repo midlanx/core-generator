@@ -22,5 +22,6 @@ include = ["Cargo.toml", "src/**/*.rs"]
 # una feature que no está acá, o si acá hay una que el IR no trae.
 [features]
 audio = []
+fs = []
 senales = []
 wayland = []
